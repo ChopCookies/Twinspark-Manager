@@ -189,7 +189,7 @@ def _prepare(args, kit: kits.Kit) -> None:
         print(f"note: {kit.name}'s preparation writes large files and competes for the Sparks' shared memory with "
               f"a loaded model: stop TwinSpark's model first (tsm stop) if it is large")
         _ask(args, "prepare now?")
-    sys.exit(_run([str(script)], cwd=path))
+    sys.exit(_run([str(script)], cwd=path, env=kit.env()))
 
 
 def _start(args, kit: kits.Kit) -> None:

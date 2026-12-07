@@ -112,7 +112,7 @@ activation. The equivalent CLI commands below run on Spark A, or on your worksta
 configuring the CLI to use the [client's SSH forward](docs/client.md#connect).
 
 ```bash
-tsm cookbook list                          # built-in dual-Spark recipes
+tsm cookbook list                          # built-in single- and dual-Spark recipes
 tsm cookbook show glm-5.3-flash-nvfp4-tp2  # what it needs: image, weights, mods
 tsm cookbook import glm-5.3-flash-nvfp4-tp2
 tsm pin glm-5.3-flash-nvfp4-tp2            # freezes the model commit + image digest (needs Hub + registry access)
@@ -198,8 +198,8 @@ tsm setup --root /tmp/stage --yes --no-start           # build a complete instal
 - **Engines:** vLLM and **SGLang**, with an image check before a switch that refuses an image that cannot
   serve the profile. [docs/engines.md](docs/engines.md)
 - **Kits:** set-ups that run with their author's own scripts, such as Mia's AI Lab's TensorFold kits for DeepSeek
-  V4.1 Flash and Qwen3.8 Flash Next. `sudo tsm kit start <kit>` hands the Sparks over, and your apps keep
-  TwinSpark's endpoint and keys. [docs/kits.md](docs/kits.md)
+  V4.1 Flash, Qwen3.8 Flash Next, GLM 5.3 Flash and Inkling 2 Small. `sudo tsm kit start <kit>` hands the Sparks
+  over, and your apps keep TwinSpark's endpoint and keys. [docs/kits.md](docs/kits.md)
 - **Your apps:** short guides for [Open WebUI, n8n, LiteLLM, Continue, Cherry Studio, Aider and
   OpenCode](docs/integrations/README.md).
 - **Memory aware:** `gpu_memory_utilization` is derived from the unified-memory reserve; page cache is

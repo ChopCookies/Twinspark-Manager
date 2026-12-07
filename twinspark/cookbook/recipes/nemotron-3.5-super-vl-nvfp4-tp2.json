@@ -1,0 +1,87 @@
+{
+  "name": "nemotron-3.5-super-vl-nvfp4-tp2",
+  "description": "Nemotron 3.5 Super VL 120B-A12B NVFP4 over both Sparks, with the LiLiCorr DFlash drafter. Follows eugr's dual-Spark recipe on a locally prepared vllm-node image; TP2 performance has not been measured with TwinSpark.",
+  "tags": ["nemotron", "moe", "dflash", "vision", "experimental"],
+  "simple": {
+    "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+    "quantization": "nvfp4",
+    "topology": "tp2",
+    "context_length": "auto",
+    "concurrency": 8,
+    "thinking": true,
+    "tool_calling": true,
+    "api_alias": "default",
+    "extra_aliases": ["nemotron-super-vl"]
+  },
+  "behaviour": {
+    "reasoning_parser": "nemotron_v3",
+    "tool_call_parser": "qwen3_coder",
+    "manage_thinking_kwarg": false
+  },
+  "advanced": {
+    "kv_dtype": "fp8",
+    "prefix_cache": true,
+    "block_size": 64,
+    "trust_remote_code": true,
+    "max_num_seqs": 8,
+    "max_num_batched_tokens": 8192,
+    "gpu_memory_utilization": 0.8,
+    "weight_loader": "instanttensor",
+    "speculative_config": {
+      "method": "dflash",
+      "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4-LiLiCorr",
+      "num_speculative_tokens": 7
+    },
+    "extra_models": ["nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4-LiLiCorr"],
+    "extra_vllm_flags": {
+      "mamba-backend": "flashinfer",
+      "mamba-ssm-cache-dtype": "float16",
+      "enable-mamba-cache-stochastic-rounding": true,
+      "mamba-cache-philox-rounds": 5,
+      "enable-mamba-shared-prefix-checkpoint": true,
+      "prefix-match-unit": 64,
+      "mm-processor-cache-gb": 0,
+      "limit-mm-per-prompt": {"video": 1, "image": 1},
+      "video-pruning-rate": 0.5,
+      "media-io-kwargs": {"video": {"fps": 2, "num_frames": 256}}
+    }
+  },
+  "runtime_adapter": "eugr",
+  "distributed_backend": "mp",
+  "verification": "experimental",
+  "image_hint": "vllm-node",
+  "source": {
+    "title": "Nemotron 3.5 Super VL NVFP4 — eugr TP2 + LiLiCorr",
+    "url": "https://github.com/eugr/spark-vllm-docker/blob/caec66cc4753b6fcdffdc6565c9f9dac8149b673/recipes/nemotron-3.5-super-vl-nvfp4.yaml",
+    "author": "eugr/spark-vllm-docker (dual-Spark recipe), NVIDIA (checkpoint and drafter)",
+    "upstream_commit": "caec66cc4753b6fcdffdc6565c9f9dac8149b673",
+    "requirements": [
+      "Local image vllm-node on both nodes, prepared with eugr/spark-vllm-docker at commit caec66cc4753b6fcdffdc6565c9f9dac8149b673 using ./build-and-copy.sh. It must include the Nemotron 3.5, LiLiCorr/DFlash, Mamba and InstantTensor features used by the source recipe. Pin records the local image ID and checks it is identical on both nodes.",
+      "Target checkpoint and the separate NVIDIA LiLiCorr drafter on both nodes. TwinSpark stages both and pins their commits together; downloading only the target is insufficient."
+    ],
+    "notes": [
+      "eugr explicitly enabled two Sparks on 2026-11-24, removing solo_only and changing tensor_parallel from 1 to 2. This port preserves that command's model, drafter, memory budget and Mamba/vision settings. TwinSpark supplies the pair's network wiring and ranks.",
+      "No TP2 benchmark is published with this recipe. NVIDIA's 51.03 tok/s result belongs to a different, single-Spark vLLM 0.34.0 lane and is not a measurement of this profile. Stock vLLM 0.34.0 TP2 compatibility has not been established here.",
+      "Context length is auto, as upstream specifies; available context depends on the pinned build and free memory. The default vision mode accepts one image and one video per prompt. Image/video performance is unmeasured.",
+      "TwinSpark explicitly enables prefix caching, which vLLM enables by default (vllm/config/cache.py); the upstream command leaves that default implicit.",
+      "The text-only mode adds --language-model-only, as NVIDIA's single-Spark recipe suggests. This TP2 variant has not been measured separately."
+    ]
+  },
+  "default_mode": "vision",
+  "modes": {
+    "vision": {
+      "title": "Text, images and video — eugr TP2",
+      "description": "The published dual-Spark settings, including the vision encoder. No TP2 measurements yet.",
+      "patch": {},
+      "measured": {}
+    },
+    "text-only": {
+      "title": "Text only",
+      "description": "Skips the vision encoder and rejects image/video inputs. Unmeasured on two Sparks.",
+      "patch": {
+        "advanced": {"extra_vllm_flags": {"language-model-only": true}}
+      },
+      "measured": {}
+    }
+  }
+}

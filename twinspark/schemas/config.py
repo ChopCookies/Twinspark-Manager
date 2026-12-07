@@ -23,10 +23,11 @@ _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 _HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
-# Where Cookbook → Community looks by default: eugr's recipes, and NVIDIA's for two DGX Sparks.
+# Where Cookbook → Community looks by default: eugr's recipes, and NVIDIA's for one or two DGX Sparks.
 DEFAULT_RECIPE_SOURCES = (
     "eugr/spark-vllm-docker:recipes",
     "NVIDIA/local-ai-inference-recipes:models/*/dgx-spark-2gpu/linux/vllm/*recipe.yaml",
+    "NVIDIA/local-ai-inference-recipes:models/*/dgx-spark/linux/vllm/*recipe.yaml",
 )
 
 

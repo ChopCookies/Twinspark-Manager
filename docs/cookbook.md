@@ -1,6 +1,6 @@
 # The Cookbook: recipe modes, the recipe catalog, community results, the playground
 
-The Cookbook is where a profile starts: a recipe that worked on two DGX Sparks, imported as a profile you can
+The Cookbook is where a profile starts: a recipe for one or two DGX Sparks, imported as a profile you can
 change, pin and switch to ([docs/recipe-workflow.md](recipe-workflow.md) covers importing and combining
 recipes). This page covers what 0.7 added around it.
 
@@ -83,22 +83,22 @@ is newer than the catalog keeps its own recipes where both have one.
 
 Since November 2026 NVIDIA publishes its own DGX Spark recipes:
 [NVIDIA/local-ai-inference-recipes](https://github.com/NVIDIA/local-ai-inference-recipes), one `recipe.yaml`
-per model, machine and engine, each validated and measured on NVIDIA's own Sparks. **Cookbook → Community**
-lists the ones for two Sparks out of the box, next to eugr's:
+per model, machine and engine, with validation status and measurements where available. **Cookbook → Community**
+lists the ones for one or two Sparks out of the box, next to eugr's. Single-Spark recipes import as
+`single-a`; they can also become one half of a split profile:
 
 ```yaml
 # the default; set recipe_sources in /etc/twinspark/controller.yaml only to change it
 recipe_sources:
   - eugr/spark-vllm-docker:recipes
   - NVIDIA/local-ai-inference-recipes:models/*/dgx-spark-2gpu/linux/vllm/*recipe.yaml
-  # NVIDIA's single-Spark recipes too (they import as single-a profiles):
-  # - NVIDIA/local-ai-inference-recipes:models/*/dgx-spark/linux/vllm/*recipe.yaml
+  - NVIDIA/local-ai-inference-recipes:models/*/dgx-spark/linux/vllm/*recipe.yaml
 ```
 
 A source path with `*` is a pattern over the whole repository: TwinSpark reads the repository's file list
 with one GitHub request and shows every file that matches (`*` also matches `/`). Add `@main` or a commit to
-list a fixed state. If you set `recipe_sources` yourself, the list replaces the default: add NVIDIA's line to
-yours to see its recipes.
+list a fixed state. If you set `recipe_sources` yourself, the list replaces the default: add the NVIDIA
+lines to yours to see both sets. Existing saved source lists are kept as written.
 
 You can also paste a recipe's GitHub link into **Import recipe** (or `tsm cookbook import-recipe <url>`). An NVIDIA
 recipe is a complete launch written for people: the `docker run` for every node and the `vllm serve` of each
@@ -120,9 +120,11 @@ NVIDIA's numbers come along as notes, not as measurements of yours: they were ta
 NVIDIA's Sparks. Several recipes use eugr's community images (`eugr/spark-vllm-b12x:…`), which NVIDIA marks as
 mutable; Pin fixes the digest you test.
 
-The Cookbook has one of them built in, with TwinSpark's notes:
-`qwen3.8-27b-nvfp4-dflash2-tp2` (Qwen3.8-27B with the DFlash2 drafter on the stock vLLM 0.31.0 image).
-[notes/nvidia-recipes.md](notes/nvidia-recipes.md) compares the others with the built-in recipes.
+Built-in ports include `qwen3.8-27b-nvfp4-dflash2-tp2` (two Sparks), plus Qwen4 FP8 and Inkling 2 Mini
+(one Spark each). Their dedicated Qwen4 and Inkling images are required; an older general vLLM release
+does not gain model support just by importing the recipe. Pin resolves the image tag to a digest.
+[notes/recipe-survey-2026-12-07.md](notes/recipe-survey-2026-12-07.md) records the new options and their
+limits; [notes/nvidia-recipes.md](notes/nvidia-recipes.md) records the earlier survey.
 
 ## Browse TwinSpark Community
 
