@@ -228,7 +228,11 @@ command: |
     assert not any("speculative" in x for x in d.advanced.extra_vllm_args)
 
 
-def test_a_pattern_source_lists_a_whole_repository_with_one_request():
+@pytest.mark.parametrize("source_index, expected", [
+    (1, ["glm/g/dgx-spark-2gpu/linux/vllm/fp4-local", "qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4"]),
+    (2, ["qwen/q27b/dgx-spark/linux/vllm/128gb/nvfp4"]),
+])
+def test_a_pattern_source_lists_a_whole_repository_with_one_request(source_index, expected):
     seen = []
     tree = [
         {"path": "models/qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4/recipe.yaml", "type": "blob",
@@ -236,7 +240,8 @@ def test_a_pattern_source_lists_a_whole_repository_with_one_request():
         {"path": "models/qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4/performance.yaml", "type": "blob"},
         {"path": "models/glm/g/dgx-spark-2gpu/linux/vllm/fp4-local/recipe.yaml", "type": "blob", "size": 3000},
         {"path": "models/ds/d/dgx-spark-4gpu/linux/vllm/fp4/recipe.yaml", "type": "blob"},
-        {"path": "models/qwen/q27b/dgx-spark/linux/vllm/128gb/nvfp4/recipe.yaml", "type": "blob"},
+        {"path": "models/ds/d/dgx-spark-8gpu/linux/vllm/fp4/recipe.yaml", "type": "blob"},
+        {"path": "models/qwen/q27b/dgx-spark/linux/vllm/128gb/nvfp4/recipe.yaml", "type": "blob", "size": 4000},
         {"path": "models/qwen/q27b/dgx-spark-2gpu/linux/llama-cpp/q4/recipe.yaml", "type": "blob"},
         {"path": "models/qwen/q27b/dgx-spark-2gpu/linux/vllm", "type": "tree"},
         {"path": "models/x/../../etc/dgx-spark-2gpu/linux/vllm/recipe.yaml", "type": "blob"},
@@ -248,16 +253,16 @@ def test_a_pattern_source_lists_a_whole_repository_with_one_request():
         assert request.url.params["recursive"] == "1"
         return httpx.Response(200, json={"sha": "f" * 40, "tree": tree, "truncated": False})
 
-    src = DEFAULT_RECIPE_SOURCES[1]
-    assert parse_source(src)[2] == "models/*/dgx-spark-2gpu/linux/vllm/*recipe.yaml"
+    src = DEFAULT_RECIPE_SOURCES[source_index]
+    hardware = "dgx-spark-2gpu" if source_index == 1 else "dgx-spark"
+    assert parse_source(src)[2] == f"models/*/{hardware}/linux/vllm/*recipe.yaml"
     with httpx.Client(transport=httpx.MockTransport(serve)) as client:
         out = list_source(src, client, refresh=True)
         assert out["kind"] == "tree" and not out["truncated"]
-        assert [f["title"] for f in out["files"]] == ["glm/g/dgx-spark-2gpu/linux/vllm/fp4-local",
-                                                      "qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4"]
-        q = out["files"][1]
+        assert [f["title"] for f in out["files"]] == expected
+        q = out["files"][-1]
         assert q["download_url"] == ("https://raw.githubusercontent.com/NVIDIA/local-ai-inference-recipes/HEAD/"
-                                     "models/qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4/recipe.yaml")
+                                     f"models/qwen/q27b/{hardware}/linux/vllm/128gb/nvfp4/recipe.yaml")
         assert q["url"].startswith("https://github.com/NVIDIA/local-ai-inference-recipes/blob/HEAD/models/qwen/")
         assert q["size"] == 4000 and q["name"] == "recipe.yaml"
         list_source(src, client)                                  # cached
@@ -265,7 +270,7 @@ def test_a_pattern_source_lists_a_whole_repository_with_one_request():
         pinned = list_source("NVIDIA/local-ai-inference-recipes:models/*/recipe.yaml@main", httpx.Client(
             transport=httpx.MockTransport(lambda r: httpx.Response(
                 200 if r.url.path.endswith("/trees/main") else 404, json={"tree": tree}))), refresh=True)
-        assert all("/main/" in f["download_url"] for f in pinned["files"]) and len(pinned["files"]) == 5
+        assert all("/main/" in f["download_url"] for f in pinned["files"]) and len(pinned["files"]) == 6
 
 
 @pytest.mark.parametrize("src", ["NVIDIA/local-ai-inference-recipes:../*/recipe.yaml",
@@ -276,9 +281,13 @@ def test_a_pattern_cannot_leave_the_repository(src):
         list_source(src, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500))), refresh=True)
 
 
-def test_nvidias_two_spark_recipes_are_a_default_source():
+def test_nvidias_one_and_two_spark_recipes_are_default_sources():
     assert ControllerConfig.model_fields["recipe_sources"].default_factory() == list(DEFAULT_RECIPE_SOURCES)
     assert DEFAULT_RECIPE_SOURCES[0] == "eugr/spark-vllm-docker:recipes"
+    assert DEFAULT_RECIPE_SOURCES[1:] == (
+        "NVIDIA/local-ai-inference-recipes:models/*/dgx-spark-2gpu/linux/vllm/*recipe.yaml",
+        "NVIDIA/local-ai-inference-recipes:models/*/dgx-spark/linux/vllm/*recipe.yaml",
+    )
 
 
 # ---- the bundled port of NVIDIA's Qwen3.8-27B two-Spark recipe ---------------------------------------------

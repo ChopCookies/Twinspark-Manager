@@ -29,9 +29,9 @@ DSV = "mia-deepseek-v4.1-flash-1017"
 
 
 # ---- the catalog ---------------------------------------------------------------------------------------------
-def test_the_catalog_has_mias_two_kits():
+def test_the_catalog_keeps_mias_original_two_kits():
     all_ = kits.load_all()
-    assert set(all_) == {QWEN, DSV}
+    assert {QWEN, DSV} <= set(all_)
     q, d = all_[QWEN], all_[DSV]
     assert q.repo == "https://github.com/MiaAI-Lab/Qwen3.8-Flash-Dual-DGX-Sparks-TensorFold"
     assert d.repo == "https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks"
@@ -308,7 +308,7 @@ def test_the_api(cluster, healthy):
     with TestClient(app) as client:
         assert client.get("/api/v1/kits").status_code == 401
         listed = client.get("/api/v1/kits", headers=h).json()
-        assert {k["name"] for k in listed["kits"]} == {QWEN, DSV} and listed["external"] is None
+        assert {QWEN, DSV} <= {k["name"] for k in listed["kits"]} and listed["external"] is None
         r = client.post(f"/api/v1/kits/{QWEN}/handover", json={"confirm": "yes"}, headers=h)
         assert r.status_code == 422
         assert client.post("/api/v1/kits/nope/handover", json={"confirm": "nope"}, headers=h).status_code == 404

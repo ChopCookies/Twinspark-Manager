@@ -71,6 +71,24 @@
       "engine": "vllm",
       "files": [
         {
+          "path": "twinspark/cookbook/recipes/inkling-2-mini-single.json",
+          "sha256": "72f0cbc91c015cb43900e31bcd3ccf2dd8cbc085cd6f45a8bf5d92e1b202a9a7",
+          "size": 3573
+        }
+      ],
+      "min_twinspark": "0.7.0",
+      "model": "thinkingmachines/Inkling-2-Mini",
+      "modes": [],
+      "name": "inkling-2-mini-single",
+      "title": "Inkling 2 Mini — NVIDIA single-Spark DSpark recipe",
+      "topology": "single-a",
+      "verification": "experimental"
+    },
+    {
+      "default_mode": null,
+      "engine": "vllm",
+      "files": [
+        {
           "path": "twinspark/cookbook/recipes/mimo-v2.6-flash-tp2.json",
           "sha256": "7de3524e2a1db3661e6cd9c355f8837919d57312ad93057d712f78a7dca2c3b2",
           "size": 3103
@@ -81,6 +99,27 @@
       "modes": [],
       "name": "mimo-v2.6-flash-tp2",
       "title": "MiMo-V2.6-Flash-RL — TP2, 300K, fp8 KV",
+      "topology": "tp2",
+      "verification": "experimental"
+    },
+    {
+      "default_mode": "vision",
+      "engine": "vllm",
+      "files": [
+        {
+          "path": "twinspark/cookbook/recipes/nemotron-3.5-super-vl-nvfp4-tp2.json",
+          "sha256": "7113825d62740951bccbca787e49109b06b4cf3d544956981fdd722bef9df9c5",
+          "size": 4481
+        }
+      ],
+      "min_twinspark": "0.7.0",
+      "model": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
+      "modes": [
+        "vision",
+        "text-only"
+      ],
+      "name": "nemotron-3.5-super-vl-nvfp4-tp2",
+      "title": "Nemotron 3.5 Super VL NVFP4 — eugr TP2 + LiLiCorr",
       "topology": "tp2",
       "verification": "experimental"
     },
@@ -139,6 +178,27 @@
       "name": "qwen3.8-flash-next-nvfp4-tp2",
       "title": "Qwen3.8-Flash-Next NVFP4 — TP2+EP, MTP3",
       "topology": "tp-ep",
+      "verification": "experimental"
+    },
+    {
+      "default_mode": "vision",
+      "engine": "vllm",
+      "files": [
+        {
+          "path": "twinspark/cookbook/recipes/qwen4-35b-a3b-fp8-single.json",
+          "sha256": "519b7db2f3e4a4a98c411dfe7cdfec54467a6c8b3237f6d4eb9fc6c2c873d0ee",
+          "size": 4573
+        }
+      ],
+      "min_twinspark": "0.7.0",
+      "model": "Qwen/Qwen4-35B-A3B-FP8",
+      "modes": [
+        "vision",
+        "text-only"
+      ],
+      "name": "qwen4-35b-a3b-fp8-single",
+      "title": "Qwen4-35B-A3B FP8 — NVIDIA single-Spark MTP3 recipe",
+      "topology": "single-a",
       "verification": "experimental"
     },
     {
