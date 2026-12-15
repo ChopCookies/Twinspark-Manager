@@ -90,6 +90,7 @@ lists the ones for one or two Sparks out of the box, next to eugr's. Single-Spar
 ```yaml
 # the default; set recipe_sources in /etc/twinspark/controller.yaml only to change it
 recipe_sources:
+  - https://studio-tools.info/api/v1/recipes
   - eugr/spark-vllm-docker:recipes
   - NVIDIA/local-ai-inference-recipes:models/*/dgx-spark-2gpu/linux/vllm/*recipe.yaml
   - NVIDIA/local-ai-inference-recipes:models/*/dgx-spark/linux/vllm/*recipe.yaml
@@ -128,17 +129,14 @@ limits; [notes/nvidia-recipes.md](notes/nvidia-recipes.md) records the earlier s
 
 ## Browse TwinSpark Community
 
-To opt in to browsing the public recipe registry, add its HTTPS listing to
-`recipe_sources` in `/etc/twinspark/controller.yaml` on Spark A (keep any other sources you use):
+Open **Cookbook → Community** and choose **Preview & import** on a recipe from
+[TwinSpark Community](https://studio-tools.info/). Opening this tab reads the public registry
+and GitHub sources by default. To use a custom list, set `recipe_sources` in
+`/etc/twinspark/controller.yaml` on Spark A. Include `https://studio-tools.info/api/v1/recipes`
+to keep the registry or set `recipe_sources: []` to skip all sources. Restart the controller and
+reconnect the workstation client after changing the list.
 
-```yaml
-recipe_sources:
-  - eugr/spark-vllm-docker:recipes
-  - https://studio-tools.info/api/v1/recipes
-```
-
-Restart the controller and reconnect the workstation client to pick up the change. In
-**Cookbook → Community**, choose **Preview & import**. TwinSpark reads up to five pages and
+TwinSpark reads up to five pages and
 checks the numbered recipe download against the registry's SHA-256 before showing its preview.
 The import uses that reviewed draft; browsing and preview do not start a model or send reports.
 Checksums detect mismatched content, not whether a recipe is safe or tested on your hardware.
