@@ -1,5 +1,7 @@
 # What changed for two Sparks, late October to November 2026
 
+The [December 7 follow-up](recipe-survey-2026-12-07.md) records the later recipe and kit additions.
+
 A survey on 2026-11-23 of the sources TwinSpark's recipes come from: NVIDIA, eugr/spark-vllm-docker, Mia's AI
 Lab and the DGX Spark forum. It records what became part of TwinSpark and why the rest did not.
 

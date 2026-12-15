@@ -1,0 +1,38 @@
+{
+  "name": "mia-inkling-2-small-tensorfold",
+  "title": "Inkling 2 Small — EXL3 2.55 bpw, TP2 on TensorFold (experimental)",
+  "repo": "https://github.com/MiaAI-Lab/Inkling-2-Small-DGX-Sparks",
+  "author": "Mia's AI Lab, on ajensenwaud's TensorFold fork",
+  "license": "Apache-2.0",
+  "engine": "TensorFold native (Zig), image built on node A",
+  "model": "Mia-AiLab/Inkling-2-Small-EXL3-2.55bpw",
+  "served_name": "Inkling-2-Small",
+  "container": "inkling2-small-tf",
+  "port": 8888,
+  "aliases": ["default", "inkling"],
+  "script_settings": {
+    "TP": "2",
+    "STOP_WORKERS": "active",
+    "DERISKED": "0"
+  },
+  "min_available_gib": 111,
+  "measured": {
+    "single_stream_tok_s": 40.7,
+    "aggregate_c4_tok_s": 83.4,
+    "note": "The author's v1.2 numbers, not a TwinSpark hardware validation: prose, temperature 0.7, thinking on, top_k 20, DSpark and vision enabled; 2,471.9 tok/s prefill at 32K. 524,288 tokens per stream by default, four streams sharing one 1,048,576-token int4 KV pool."
+  },
+  "requirements": [
+    "Two 128 GB DGX Sparks with a CUDA 13-compatible driver, Docker with the NVIDIA runtime, and key-based ssh from node A to node B over the ConnectX-7 link.",
+    "Create .env in the checkout with WORKER1=<user>@<node B's CX7 address>, MASTER_ADDR=<node A's CX7 address>, and MODEL_DIR=<absolute checkpoint directory on node A>.",
+    "Export MODEL_DIR read-only over NFSv4.2 to node B, or set WORKER_WEIGHTS=check with an identical local copy on node B. The first preparation downloads the ungated stock EXL3 checkpoint (~188 GiB) on node A and builds and ships the image.",
+    "Allow ~188 GiB for weights plus ~40 GB for the image on node A; node B needs the image and reads weights over NFS by default.",
+    "The source's default memory estimate asks for 111 GiB available per Spark (97 GiB weights, pooled int4 KV, DSpark KV, scratch and a 6 GiB reserve). Keep both Sparks free of other large workloads; actual admission is checked by the source launcher."
+  ],
+  "notes": [
+    "Experimental: researched against upstream bea5f8f8 (v1.2, 2026-12-03), not run on TwinSpark hardware. This kit fixes TP=2, STOP_WORKERS=active and DERISKED=0 during prepare, start and stop, so it only targets the pair and uses the stock checkpoint.",
+    "The earlier NVFP4/MXFP8 Inkling 2 Small checkpoint does not fit two Sparks; this lane specifically uses the ~188 GiB EXL3 2.55 bpw quantization and int4 KV. Changing the weights or KV precision changes its memory budget.",
+    "Known upstream v1.2 limitations: repeated tool-call IDs can break agent loops (#13), prompt-cache states can be invalidated across conversations (#24), and exhausted KV pools can stop both ranks (#8). The proposed v1.3 fixes (#25) were still open on 2026-12-07. Validate tool loops and concurrent long sessions before relying on this kit.",
+    "The source is https://github.com/MiaAI-Lab/Inkling-2-Small-DGX-Sparks; issue and pull-request numbers above refer to that repository. Loading the EXL3 checkpoint can be slow; the launcher's readiness timeout is 90 minutes.",
+    "The separate DERISKED Cyber checkpoint is gated and has its own terms; it is not selected by this stock kit."
+  ]
+}
