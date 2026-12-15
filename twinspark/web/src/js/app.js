@@ -554,8 +554,9 @@ function kitServingHtml(x) {
   const serving = x.state === "serving";
   return `<div class="card accent"><div class="hero"><div class="grow">
       <div class="title">${dot(serving ? "good" : "warn")} ${esc(x.title || x.kit)} ${tag("kit", "muted")} ${(x.aliases || []).map(a => tag("model: " + a, "info")).join(" ")}</div>
-      <div class="model">${esc(x.served || "")} · ${serving ? "served" : "starting"} by its own scripts on <span class="mono">${esc(x.url || "")}</span></div>
-      <div class="model faint">Started with <span class="mono">tsm kit start ${esc(x.kit)}</span> on node A; the gateway forwards to it. Stop ends it on both Sparks.</div></div>
+      <div class="model">${esc(x.served || "")} · ${esc(x.state)} <span class="mono">${esc(x.url || "")}</span></div>
+      <div class="model faint">${x.revision ? '<a href="#/cookbook/kits">Managed kit · view progress</a>' : `Started with <span class="mono">tsm kit start ${esc(x.kit)}</span> on node A`}.
+        ${x.state === "preparing" ? "Wait for preparation to finish. Stop releases the reservation but cannot cancel a download." : "Stop ends it on both Sparks."}</div></div>
       <div class="kv" style="min-width:260px"><b>Since</b><span>${esc(ago(x.since))}</span><b>Kit</b><span class="mono">${esc(x.kit)}</span></div>
     </div></div>`;
 }
@@ -684,7 +685,7 @@ function nodeCard(n, hw, t, external) {
   if (hw.privd_available === false) warns.push(tag("no privd", "warn"));
   // a kit's own container (tsm kit start) runs outside TwinSpark on purpose: it is not a warning
   const kitContainer = external && external.containers ? external.containers[n] : null;
-  if ((hw.foreign_inference || []).some(c => c.name !== kitContainer)) warns.push(tag("foreign vLLM", "bad"));
+  if ((hw.foreign_inference || []).some(c => c.name !== kitContainer && c.name !== external?.sidecars?.[n])) warns.push(tag("foreign vLLM", "bad"));
   return `<div class="card"><div class="card-head"><h2>Node ${esc(n)} <span class="muted small mono">${esc(hw.hostname || "")}</span></h2><div class="chip-row">${lvl ? tag(lvl, levelClass(lvl)) : ""}${warns.join("")}</div></div>
     ${hostTiles(t)}
     <div class="row between small"><span>Shared memory · ${gib(used)} used of ${gib(total)}</span><span class="muted">${gib(avail)} available</span></div>
@@ -1677,12 +1678,93 @@ async function viewAudit() {
     </tbody></table></div></div></div>`);
 }
 
+function kitCard(k, data, client) {
+  const x = data.external, active = x?.kit === k.name, pending = client?.job?.state === "running";
+  const pinned = k.revision && client?.pins?.[k.name] === k.revision && data.managed_protocol === 1;
+  const managed = client?.ssh && pinned;
+  const source = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(k.repo) ? k.repo + (k.revision ? "/tree/" + k.revision : "") : "";
+  return `<div class="card ${active ? "accent" : ""}">
+    <div class="row between">${tag("TP2", "info")} ${active ? tag(x.state, x.state === "serving" ? "good" : "warn") : tag("experimental", "warn")}</div>
+    <h2>${esc(k.title)}</h2><p class="small mono">${esc(k.model)}</p>
+    <div class="kv"><b>Engine</b><span>${esc(k.engine)}</span><b>Models</b><span>${esc(k.aliases.join(", "))}</span>
+    <b>Memory</b><span>${esc(k.min_available_gib || "Check")} GiB per Spark</span></div>
+    <p class="small muted">${esc(k.requirements.find(r => /GiB free on A|free disk|Disk:/.test(r)) || "Check disk requirements before preparing.")}</p>
+    <details><summary>Requirements &amp; source</summary><ul>${[...k.requirements, ...k.notes].map(r => `<li>${esc(r)}</li>`).join("")}</ul>
+    ${source ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">Upstream recipe · ${esc(k.revision?.slice(0,8) || "main")}</a>` : ""} · ${esc(k.license)}</details>
+    <div class="row">${active ? `<a class="btn" href="#/dashboard">Dashboard →</a>
+      ${pending ? "" : `<button class="btn danger" data-act="kit-stop" data-name="${esc(k.name)}">Stop</button>`}` : managed ?
+      ["prepare","start"].map(a => `<button class="btn ${a === "start" ? "primary" : ""}" data-act="kit-run" data-name="${esc(k.name)}" data-step="${a}" ${x || pending ? "disabled" : ""}>${a === "start" ? "Start" : "Prepare"}</button>`).join("") :
+      `<span class="small muted">On node A: <span class="mono">tsm kit get ${esc(k.name)}</span>${client?.ssh && !pinned ? " · no matching managed revision" : ""}</span>`}</div></div>`;
+}
+
+async function viewKits(g, head) {
+  const [data, client] = await Promise.all([GET("/api/v1/kits"), S.client ? GET("/api/v1/client/kits") : null]);
+  const job = client?.job, running = job?.state === "running";
+  const info = !client?.ssh ? "Use the workstation client over SSH or Tailscale SSH to prepare and launch kits." :
+    "Mia’s AI Lab · Run pinned TensorFold scripts as your SSH user on A. Stop the active model before preparing. Keep the workstation client connected until the operation finishes.";
+  if (!render(g, `<div class="view">${head}<div class="callout info"><div>${info} <a href="#/dashboard">Dashboard →</a></div></div>
+    ${job ? `<div role="status" class="callout ${job.state === "failed" ? "bad" : "info"}"><div>${running ? '<span class="spin"></span>' : ""} <b>${esc(job.kit)}</b> · ${esc(job.phase)} · ${esc(ago(job.since))}</div></div>` : ""}
+    <div class="grid cols-2">${data.kits.map(k => kitCard(k, data, client)).join("")}</div></div>`)) return;
+  onAct({
+    "kit-run": el => runKit(data.kits.find(k => k.name === el.dataset.name), client, el.dataset.step, g),
+    "kit-stop": async el => {
+      const x = data.external;
+      if (!await confirmBox("Stop kit?", `Release ${esc(x.title)} on both Sparks. This closes its gateway routes. It cannot cancel an in-progress SSH script.`, {danger:true, label:"Stop"})) return;
+      const result = await busy(el, () => POST("/api/v1/kits/detach", {kit:x.kit, since:x.since, stop:true}));
+      if (result.problems?.length) toast(result.problems.join("; "), "bad");
+      if (current(g)) route();
+    },
+  });
+  if (running) poll(async () => {
+    const next = await GET("/api/v1/client/kits");
+    if (next.job?.state === "running" && next.job.phase === job.phase) return true;
+    if (current(g)) route();
+    return false;
+  }, 3000);
+}
+
+async function runKit(k, client, action, g) {
+  const key = "tsm-kit:" + client.connection + ":" + k.name;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (_) {}
+  const prep = action === "prepare";
+  const fields = [
+    {id:"worker",label:"SSH login on B",value:saved.worker || client.worker,help:"Use B’s configured QSFP or agent address. A must already trust B’s SSH key."},
+    {id:"fabric_peer",label:"B · ConnectX-7 IPv4",value:saved.fabric_peer || client.fabric_peer},
+    {id:"context",label:"Context per stream · tokens",value:saved.context ?? (k.name.endsWith("1017") ? 524288 : 1048576)},
+    {id:"parallel",label:"Concurrent streams · 1–4",value:saved.parallel ?? 4},
+    {id:"port",label:"Engine port on 127.0.0.1 · gateway unchanged",value:saved.port ?? k.port},
+    {id:"thinking",label:"Thinking by default",type:"check",value:saved.thinking ?? true},
+    {id:"drafts",label:"Speculative decoding",type:"check",value:saved.drafts ?? true},
+  ];
+  if (k.vision_container) fields.push(
+    {id:"pool_tokens",label:"Shared KV pool · tokens",value:saved.pool_tokens ?? 1572864},
+    {id:"vision",label:"Vision and video on node A",type:"check",value:saved.vision ?? true});
+  const intro = prep ? `Run third-party code with Docker access. This downloads model files and builds or pulls the engine on your Sparks.
+    ${k.vision_container ? "Allow 600 GiB on A and 300 GiB on B plus images. The dedicated worker mirror is replaced on sync." : ""}
+    Review the requirements first.` : "Use the same settings you prepared. After preflight, this stops the current TwinSpark model on both nodes and starts the kit. If launch fails the previous model stays stopped.";
+  const result = await formBox(k.title, fields, {
+    label:prep ? "Download & prepare" : "Switch & start", wide:true,
+    intro:`<div class="callout warn"><div>${intro} Recipe: ${esc(k.revision.slice(0,8))}.</div></div>`,
+    validate: async values => {
+      if (!current(g)) return false;
+      for (const id of ["context","parallel","port","pool_tokens"]) if (id in values) values[id] = Number(values[id]);
+      await POST("/api/v1/client/kits/" + enc(k.name), {action, confirm:k.name, connection:client.connection, revision:k.revision, settings:values});
+      try { localStorage.setItem(key, JSON.stringify(values)); } catch (_) {}
+      return true;
+    },
+  });
+  if (result && current(g)) route();
+}
+
 /* ============================== cookbook ============================== */
 async function viewCookbook(tab) {
   const g = S.gen;
-  const tabs = [["builtin", "Built-in recipes"], ["community", "Community (GitHub)"], ["paste", "Paste / URL"], ["updates", "Recipe updates"]];
+  const tabs = [["builtin", "Built-in recipes"], ["kits", "TensorFold kits"], ["community", "Community (GitHub)"], ["paste", "Paste / URL"], ["updates", "Recipe updates"]];
+  const steps = tab === "kits" ? [["Choose a kit", "Review hardware and storage"], ["Prepare", "Download and build on the Sparks"], ["Start", "Serve through the same gateway"]] :
+    [["Import a recipe", "Review settings and requirements"], ["Make it yours", "Adjust and pin a profile"], ["Plan, then run", "Check both nodes before switching"]];
   const head = `<div class="view-head"><div><p class="eyebrow">Discover · adapt · experiment</p><h1>Cookbook</h1><p>A starting point for your two Sparks. Browse a recipe, make it your own, and keep each experiment reproducible.</p></div><a class="btn" href="#/profiles">Your profiles →</a></div>
-    <ol class="recipe-steps" aria-label="Recipe workflow"><li><span>1</span><div><b>Import a recipe</b><small>Review settings and requirements</small></div></li><li><span>2</span><div><b>Make it yours</b><small>Adjust and pin a profile</small></div></li><li><span>3</span><div><b>Plan, then run</b><small>Check both nodes before switching</small></div></li></ol>
+    <ol class="recipe-steps" aria-label="Recipe workflow">${steps.map(([t,d],i) => `<li><span>${i+1}</span><div><b>${t}</b><small>${d}</small></div></li>`).join("")}</ol>
     <div class="tabs">${tabs.map(([id, l]) => `<a href="#/cookbook/${id}" class="${tab === id ? "active" : ""}">${esc(l)}</a>`).join("")}</div>`;
   const acts = {
     import: async (el) => {
@@ -1707,6 +1789,7 @@ async function viewCookbook(tab) {
     "paste-preview": (el) => busy(el, () => previewImport(pasteBody(), $("#paste-name").value.trim())),
   };
   onAct(acts);
+  if (tab === "kits") return viewKits(g, head);
   if (tab === 'updates') return viewRecipeUpdates(g, head);
   if (tab === "community") return viewCookbookCommunity(g, head, false);
   if (tab === "paste") {

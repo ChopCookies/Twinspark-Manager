@@ -29,12 +29,13 @@ DSV = "mia-deepseek-v4.1-flash-1017"
 
 
 # ---- the catalog ---------------------------------------------------------------------------------------------
-def test_the_catalog_has_mias_two_kits():
+def test_the_catalog_keeps_mias_original_two_kits():
     all_ = kits.load_all()
-    assert set(all_) == {QWEN, DSV}
+    assert {QWEN, DSV} <= set(all_)
     q, d = all_[QWEN], all_[DSV]
     assert q.repo == "https://github.com/MiaAI-Lab/Qwen3.8-Flash-Dual-DGX-Sparks-TensorFold"
-    assert d.repo == "https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks"
+    assert d.repo == "https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks"
+    assert d.revision == "c7f2b85100f0a7b099c92a4e21825e30d93c9c51"  # upstream v1017
     assert (q.container, d.container) == ("qwen38-fn-tf", "dsv41-1017-exl3-tf")
     assert d.min_available_gib == 112 and d.prepare_needs_idle
     assert q.measured["single_stream_tok_s"] == 67.4 and d.measured["single_stream_tok_s"] == 80.7
@@ -308,7 +309,7 @@ def test_the_api(cluster, healthy):
     with TestClient(app) as client:
         assert client.get("/api/v1/kits").status_code == 401
         listed = client.get("/api/v1/kits", headers=h).json()
-        assert {k["name"] for k in listed["kits"]} == {QWEN, DSV} and listed["external"] is None
+        assert {QWEN, DSV} <= {k["name"] for k in listed["kits"]} and listed["external"] is None
         r = client.post(f"/api/v1/kits/{QWEN}/handover", json={"confirm": "yes"}, headers=h)
         assert r.status_code == 422
         assert client.post("/api/v1/kits/nope/handover", json={"confirm": "nope"}, headers=h).status_code == 404
@@ -373,6 +374,7 @@ def as_user(monkeypatch, tmp_path):
     monkeypatch.setattr(cli_kits, "_user", lambda: ("me", tmp_path / "home", os.getuid()))
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     api = FakeApi(active="glm")
+    monkeypatch.setattr(cli_kits, "_output", lambda argv, cwd: kits.get(QWEN).revision)
     monkeypatch.setattr(cli_kits, "_api", lambda args: api)
     return api
 
@@ -514,6 +516,7 @@ def test_kit_update_reads_the_version_as_the_user_not_as_root(monkeypatch, tmp_p
         return next(heads)
     monkeypatch.setattr(cli_kits, "_output", output)
     monkeypatch.setattr(cli_kits, "_run", lambda argv, cwd, env=None: 0)
-    cli_kits.cmd_kit(args_for("update"), None)
+    from dataclasses import replace
+    cli_kits._update(args_for("update"), replace(kits.get(QWEN), revision=""))
     assert "abc1234 → def5678" in capsys.readouterr().out
     assert asked == [(["git", "rev-parse", "--short", "HEAD"], d)] * 2

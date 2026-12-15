@@ -166,12 +166,12 @@ async def doctor(ctrl: "Controller") -> dict[str, Any]:
                    "dropped automatically before each launch when tsm-privd runs")
         # a kit's containers (tsm kit start) run outside TwinSpark on purpose: they are named, not warned about
         ext = ctrl.store.kv_get(kits.STATE_KEY)
-        kit_name = (ext.get("containers") or {}).get(n) if isinstance(ext, dict) else None
+        tracked = kits.container_names(ext, n) if isinstance(ext, dict) else []
         foreign = f.get("foreign_inference") or []
-        mine = [c for c in foreign if c.get("name") == kit_name]
-        foreign = [c for c in foreign if c.get("name") != kit_name]
+        mine = [c["name"] for c in foreign if c.get("name") in tracked]
+        foreign = [c for c in foreign if c.get("name") not in tracked]
         if mine and isinstance(ext, dict):
-            _check(res, "kit", n, "pass", f"{ext.get('kit')} ({ext.get('state')}): container {kit_name}",
+            _check(res, "kit", n, "pass", f"{ext.get('kit')} ({ext.get('state')}): container {', '.join(mine)}",
                    "started with tsm kit start; a switch to a profile or Stop ends it")
         if foreign:
             _check(res, "foreign vLLM", n, "warn",

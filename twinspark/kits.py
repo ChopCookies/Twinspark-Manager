@@ -4,7 +4,7 @@ Some published two-Spark set-ups change every day and come with their own launch
 or pulls the engine, checks memory, starts both ranks and smoke-tests them). Porting them into TwinSpark would
 freeze them at one day's state. A kit leaves them as they are:
 
-* ``tsm kit get NAME`` clones the author's repository; ``tsm kit update NAME`` pulls it.
+* ``tsm kit get NAME`` and ``tsm kit update NAME`` respect the catalog's recipe commit when set.
 * ``tsm kit start NAME`` hands the Sparks over: TwinSpark stops its own model on both nodes, the kit's
   ``start.sh`` runs as you (your ssh key, your Docker), bound to ``127.0.0.1`` on node A, and TwinSpark's gateway
   forwards to it. Clients keep TwinSpark's endpoint and keys.
@@ -42,6 +42,12 @@ class KitError(ValueError):
     pass
 
 
+def container_names(record: dict[str, Any], node: str) -> list[str]:
+    """Keep the original single-rank records readable after an upgrade."""
+    return [name for key in ("containers", "sidecars")
+            if isinstance(name := (record.get(key) or {}).get(node), str)]
+
+
 @dataclass(frozen=True)
 class Kit:
     name: str
@@ -54,6 +60,8 @@ class Kit:
     served_name: str
     container: str                            # the same name on both Sparks
     port: int = 8888
+    revision: str = ""                        # exact upstream commit, never a floating branch
+    vision_container: str = ""                # optional GPU sidecar on A
     aliases: tuple[str, ...] = ("default",)
     start: str = "./start.sh"
     stop: str = "./stop.sh"
@@ -70,10 +78,19 @@ class Kit:
         values = {"host": "127.0.0.1", "port": str(port or self.port), "container": self.container}
         return {var: values[what] for what, var in self.script_env}
 
+    def launch_env(self, port: Optional[int] = None) -> dict[str, str]:
+        bindings = self.env(port)
+        if self.vision_container:
+            bindings.update(VISION_CONTAINER=self.vision_container, VISION_ON_WORKER="0",
+                            VISION_HOST="127.0.0.1", VISION_ADDR="127.0.0.1:18950", VISION_PORT="18950",
+                            SERVED_NAME=self.served_name, DERISKED="0", API_KEY="0")
+        return bindings
+
     def as_dict(self) -> dict[str, Any]:
         return {"name": self.name, "title": self.title, "repo": self.repo, "author": self.author,
                 "license": self.license, "engine": self.engine, "model": self.model,
                 "served_name": self.served_name, "container": self.container, "port": self.port,
+                "revision": self.revision, "vision_container": self.vision_container,
                 "aliases": list(self.aliases), "min_available_gib": self.min_available_gib,
                 "prepare_needs_idle": self.prepare_needs_idle, "measured": dict(self.measured),
                 "requirements": list(self.requirements), "notes": list(self.notes)}
@@ -100,6 +117,12 @@ def parse(doc: Any) -> Kit:
     container = text("container", 128)
     if not _CONTAINER_RE.match(container):
         raise KitError(f"{name}: invalid container name {container!r}")
+    revision = text("revision", 40, required=False)
+    if revision and not re.fullmatch("[0-9a-f]{40}", revision):
+        raise KitError(f"{name}: revision must be a full Git commit SHA")
+    vision = text("vision_container", 128, required=False)
+    if vision and (not _CONTAINER_RE.match(vision) or vision == container):
+        raise KitError(f"{name}: invalid vision container")
     port = doc.get("port", 8888)
     if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
         raise KitError(f"{name}: port must be 1024-65535")
@@ -132,6 +155,7 @@ def parse(doc: Any) -> Kit:
     return Kit(name=name, title=text("title"), repo=repo, author=text("author"), license=text("license", 60),
                engine=text("engine"), model=text("model"), served_name=text("served_name", 120),
                container=container, port=port, aliases=tuple(dict.fromkeys(aliases)),
+               revision=revision, vision_container=vision,
                min_available_gib=float(mem) if mem is not None else None,
                prepare_needs_idle=bool(doc.get("prepare_needs_idle", False)), measured=measured,
                requirements=lists["requirements"], notes=lists["notes"], script_env=tuple(env.items()),

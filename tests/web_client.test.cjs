@@ -804,3 +804,21 @@ test("a serving kit's own container is not flagged as a foreign engine on its no
   const other = "{hostname:'spark-a', foreign_inference:[{name:'qwen38-fn-tf'}, {name:'someones-vllm'}]}";
   assert.match(c.run(`nodeCard('A', ${other}, {}, ${kit})`), /foreign vLLM/);         // something else runs too
 });
+
+test("the workstation offers managed kits only with matching SSH and controller pins", () => {
+  const c = client();
+  c.run(`var kit = {name:"mia-1214", title:"<1214>", revision:"abc", model:"exl3", engine:"TensorFold",
+    repo:"https://github.com/MiaAI-Lab/model", requirements:[], notes:[], aliases:["deepseek"]};
+    var pair = {managed_protocol:1}, ws = {pins:{"mia-1214":"abc"}, ssh:true}`);
+  const html = c.run("kitCard(kit, pair, ws)");
+  assert.match(html, /&lt;1214&gt;/);
+  assert.match(html, /data-step="prepare"/);
+  assert.match(html, /data-step="start"/);
+  for (const arg of ["null", "{...ws,ssh:false}", "{...ws,pins:{}}"]) {
+    assert.doesNotMatch(c.run(`kitCard(kit,pair,${arg})`), /data-step=/);
+  }
+  assert.doesNotMatch(c.run("kitCard(kit,{},ws)"), /data-step=/);
+  assert.match(c.run("kitCard(kit,{...pair,external:{kit:kit.name,state:'serving'}},ws)"), /kit-stop/);
+  assert.doesNotMatch(c.run("nodeCard('A',{foreign_inference:[{name:'vision'}]}, {}, {sidecars:{A:'vision'}})"), /foreign vLLM/);
+  assert.match(c.run("clientStates({states:{client_connected:true},node:{model:{ready:true,kit:'mia-1214'}}})[2][2]"), /mia-1214 serving/);
+});

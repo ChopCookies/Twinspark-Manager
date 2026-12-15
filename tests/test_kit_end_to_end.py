@@ -47,7 +47,8 @@ def checkout():
         if owner is None or not shutil.which("runuser"):
             pytest.skip("as root, the kit's scripts need a normal user with a login shell to run as")
         env["SUDO_USER"] = owner.pw_name
-    top = Path(tempfile.mkdtemp(prefix="tsm-kit-", dir="/tmp"))       # not pytest's tmp_path: that is 0700
+    # sudo needs a parent traversable by the login user. Otherwise respect the test host's temp directory.
+    top = Path(tempfile.mkdtemp(prefix="tsm-kit-", dir="/tmp" if owner else None))
     top.chmod(0o755)
     path = top / "kit"
     shutil.copytree(FAKE, path)

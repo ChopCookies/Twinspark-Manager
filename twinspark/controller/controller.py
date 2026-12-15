@@ -617,6 +617,9 @@ class Controller:
             raise BusyError("another activation or stop is in progress")
         if self.selfupdate.blocking():
             raise BusyError("TwinSpark is being updated; switch models when the update has finished")
+        from . import kits as kit_ctl
+        if (kit_ctl.state(self) or {}).get("state") in ("preparing", "starting", "stopping"):
+            raise BusyError("a kit operation is in progress; wait for it to finish or recover it with Stop")
         missing = [n for n in rev.required_nodes() if n not in self.agents]
         if missing:
             raise RuntimeError(f"{rev.draft.simple.topology.value} needs node(s) {missing}, "

@@ -1,0 +1,32 @@
+{
+  "name": "mia-deepseek-v4.1-flash-1214",
+  "title": "DeepSeek V4.1 Flash 1214 — EXL3 mul1 on TensorFold (Mia's AI Lab)",
+  "repo": "https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks",
+  "revision": "67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7",
+  "author": "Mia's AI Lab, on ashhart/TensorFold",
+  "license": "Apache-2.0",
+  "engine": "TensorFold dsv41-serve · Zig · GB10 TP2",
+  "model": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw",
+  "served_name": "DeepSeek-V4.1-Flash-1214",
+  "container": "dsv41-1214-exl3-tf",
+  "vision_container": "dsv41-1214-vision",
+  "aliases": ["default", "deepseek"],
+  "min_available_gib": 110,
+  "prepare_needs_idle": true,
+  "measured": {
+    "single_stream_tok_s": 64.5,
+    "aggregate_c4_tok_s": 117.9,
+    "note": "Upstream SparkDash prose, thinking on, temperature 0.7, top_k 20, DSpark on. Not a TwinSpark measurement."
+  },
+  "requirements": [
+    "Two GB10 Sparks with a dual-rail ConnectX-7 RoCEv2 link, IPv4 on both rails and matched GPU clocks.",
+    "Non-root Docker with NVIDIA runtime and rsync on both nodes, key-based SSH from A to B, git and the Hugging Face CLI (hf) on A.",
+    "Allow about 600 GiB free on A and 300 GiB on B plus image space. First prepare downloads about 390 GiB. No NFS required.",
+    "Keep both Sparks idle during preparation. Allow at least 110 GiB available per Spark for launch."
+  ],
+  "notes": [
+    "The workstation Prepare action downloads the stock 198 GiB EXL3 checkpoint before Mia's script syncs it, packs Engram shards 47 and 48 and builds the image and AOT assets.",
+    "CLI only: set WORKER and FABRIC_PEER in scripts/local.sh and download the checkpoint into MODEL_DIR before tsm kit prepare.",
+    "Native 1,048,576 tokens per stream. This revision defaults to a shared 1,572,864-token pool across four streams. Vision runs on node A."
+  ]
+}

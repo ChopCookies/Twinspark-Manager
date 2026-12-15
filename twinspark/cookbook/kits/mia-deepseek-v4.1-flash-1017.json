@@ -1,7 +1,8 @@
 {
   "name": "mia-deepseek-v4.1-flash-1017",
   "title": "DeepSeek V4.1 Flash 1017 — EXL3 2.9 bpw on TensorFold (Mia's AI Lab)",
-  "repo": "https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks",
+  "repo": "https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks",
+  "revision": "c7f2b85100f0a7b099c92a4e21825e30d93c9c51",
   "author": "Mia's AI Lab, on BertholomusAI's TensorFold fork",
   "license": "Apache-2.0",
   "engine": "TensorFold native (Zig), image built on node A",
@@ -26,6 +27,7 @@
     "The same GPU clock ceiling on both Sparks (nvidia-smi -lgc 0,2200): the slower GPU sets the pace."
   ],
   "notes": [
+    "Pinned to v1017 (mcg). The repository was renamed: its main branch now serves the incompatible 1214 checkpoint.",
     "The first start builds the engine image (two Zig builds, ~6 minutes), downloads the checkpoint (196 GiB) and Engram's tables (~203 GB), writes each rank's weight file and copies the tables to node B.",
     "Run `tsm kit prepare` while no large model is loaded: writing the two ~106 GB weight files competes for the Sparks' shared memory.",
     "The API thinks before it answers unless a request turns thinking off; give replies enough max_tokens."
