@@ -18,6 +18,7 @@ Your apps keep TwinSpark's address, keys and model names. A switch to a TwinSpar
 
 | Kit | Model and engine | One request (source) | Free memory at start | Disk |
 |---|---|---|---|---|
+| `mia-deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214, EXL3 mul1, TP2 | 64.5 tok/s (prose) | 110 GiB per Spark | ~600 GiB on A, ~300 GiB on B plus images |
 | `mia-deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017, EXL3 2.9 bpw on TensorFold | 80.7 tok/s (code 118) | 112 GiB per Spark | ~530 GB on A, ~310 GB on B |
 | `mia-qwen3.8-flash-next-tensorfold` | Qwen3.8 Flash Next NVFP4 on TensorFold, MTP drafts | 67.4 tok/s (390 at 16 requests) | ~102 GiB per Spark (1M window) | ~150 GB each |
 | `mia-glm-5.3-flash-tensorfold-1104` (experimental) | GLM 5.3 Flash EXL3 4 bpw, TP2 + MTP | 37.47 tok/s (Nov 3 MTP probe) | 100 GiB per Spark, including parked pages | ~220 GiB each |
@@ -32,6 +33,55 @@ tool-call IDs, prompt-cache invalidation and KV-pool exhaustion; see the
 [December research note](notes/recipe-survey-2026-12-07.md) before using it for agent loops.
 
 ## Using one
+
+### Workstation: prepare and switch without a shell
+
+Use the updated client and controller. **Cookbook → TensorFold kits** lists node A's catalog. The
+managed controls require matching client and node recipe pins and SSH (LAN or Tailscale). A direct
+HTTPS connection or the node-only GUI can monitor and stop kits, not start third-party code. The
+controller and agents never run the scripts. This is experimental; validate it on your hardware.
+
+1. Use a non-root SSH account with Docker access. A must already trust B's SSH host key and be able
+   to connect to B without a password. Both agents must be in Docker mode. Check each card's storage
+   and networking requirements. Docker access is powerful: review the linked source before running it.
+2. Stop the active model. Choose **Prepare**, check B's username and address, and choose context,
+   concurrency, thinking, speculation and the loopback port. 1214 also has a shared KV pool and
+   optional vision. Confirm the download. Settings are remembered in this browser by connection and kit.
+3. Keep the workstation client connected until the operation finishes. Preparation reserves the idle
+   pair. **Start** checks the same settings, checkout, Docker, worker and port before handing over.
+   To change settings, prepare again. The upstream tools reuse cached files. For later switches from a
+   regular profile, Start stops that profile after the checks. Stop any other kit first.
+4. The dashboard shows the kit. Use the usual **OpenAI** gateway and keys, including in Playground.
+   Managed launches verify the model ID before serving and advertise the configured context.
+   Integrations can export app settings and check protocol support per launch. Evaluation imports
+   still require an immutable profile revision.
+   The upstream Anthropic endpoint is not exposed by this integration. Stop or switch to a profile
+   to release both ranks and the 1214 vision container. A failed launch does not restore a prior profile.
+
+Managed files are separate from manual installs: `~/twinspark-kits/managed/<kit>/` on A contains the
+checkout, settings marker and private `run.log`. No local shell overrides are accepted there. If SSH or
+the client is interrupted, check that log and the containers **before** releasing any stale reservation
+with Dashboard → Stop. Stop cannot cancel an in-progress SSH script. Never start another model while
+one is still launching. Failed container stops stay tracked; fix connectivity and retry Stop.
+
+### What changed for 1214
+
+The [pinned recipe](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7)
+builds patched TensorFold, not a vLLM image. Its defaults are 1,048,576 tokens per stream, four streams
+and 1,572,864 tokens **shared**. It needs dual-rail ConnectX-7 RoCEv2, matched GPU clocks, local NVMe,
+NVIDIA Docker and rsync on both nodes, and Git and `hf` on A (the client checks TwinSpark's virtualenv
+for `hf`). The managed first download checks for 600 GiB free on A and 300 GiB on B; also check
+Docker image and HF cache space if they use separate disks. No NFS is required. The source pin
+is a Git commit, not a guarantee of immutable weights or base images.
+
+Prepare first fetches the [stock EXL3 weights](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw)
+(~198 GiB) with `hf download`; upstream preparation only **syncs** them. It also downloads ~189 GiB of
+Engram shards, packs them and builds GPU assets. On B, both `weights/` and `assets/` under
+`~/twinspark-kits/managed/mia-deepseek-v4.1-flash-1214/` are synchronized with deletion:
+do not store other files there. In contrast, [1017](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/c7f2b85100f0a7b099c92a4e21825e30d93c9c51)
+uses mcg weights and NFS. Both versions now live in the same repository; never pull main for 1017.
+
+### CLI: manual checkout on A
 
 On node A, as your own user:
 
@@ -48,7 +98,7 @@ sudo tsm kit start mia-qwen3.8-flash-next-tensorfold
 - key-based ssh from node A to node B;
 - your user in the `docker` group on both;
 - free disk;
-- for DeepSeek, an NFS export of node A's Hugging Face cache to node B. The steps are in the kit's
+- for DeepSeek **1017 only**, an NFS export of node A's Hugging Face cache to node B. The steps are in the kit's
   `docs/requirements.md`.
 
 Inkling uses `.env` with `WORKER1`, `MASTER_ADDR` and `MODEL_DIR`, plus a read-only NFS export of the
@@ -60,13 +110,20 @@ Apps then use the kit through TwinSpark's endpoint. The model name is `default`,
 
 ```bash
 tsm kit status                                       # which kit serves, on which aliases
-tsm kit update mia-qwen3.8-flash-next-tensorfold     # git pull: the author's newest version
+tsm kit update mia-qwen3.8-flash-next-tensorfold     # select the catalog's pinned revision
 sudo tsm kit stop mia-qwen3.8-flash-next-tensorfold  # the kit's stop.sh; nothing serves afterwards
 tsm activate <profile>                               # back to a TwinSpark model (stops a running kit first)
 ```
 
 **Stop** in the GUI, `tsm stop` and a switch to a profile all stop the kit's containers on both Sparks.
 One kit serves at a time: stop a kit before you start it again or start another.
+
+For manual 1214 installs, set `WORKER` and `FABRIC_PEER` in `scripts/local.sh` and run
+`hf download Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw --local-dir ~/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw`
+before preparing. Use dedicated empty `WORKER_MODEL_DIR` and `WORKER_ASSETS_DIR` directories on B.
+The CLI trusts your own local scripts.
+Review local changes before updating an old checkout. An explicit `--dir` on prepare/start selects your
+own trusted checkout without checking the pin; the GUI never uses that override.
 
 ## What TwinSpark does, and what it does not
 
@@ -90,7 +147,7 @@ One kit serves at a time: stop a kit before you start it again or start another.
   one that a failed switch left behind, and refuses while a Spark cannot be reached. On GB10, two engines in
   one Spark's memory freeze the machine.
 - **Memory.** After the hand-over, `tsm kit start` prints what each Spark has available and warns when it is
-  less than the kit asks for with its default settings. The kit's own check decides: the DeepSeek kit refuses
+  less than the kit asks for with its default settings. The kit's own check decides: the 1017 kit refuses
   to start below 112 GiB available on either Spark. If the kit does not start, or starts but cannot be
   served, `tsm kit start` runs the kit's `stop.sh` and releases the Sparks.
 - **Stopping is checked.** After the kit's `stop.sh`, TwinSpark asks both Sparks itself and stops a container
@@ -104,7 +161,7 @@ One kit serves at a time: stop a kit before you start it again or start another.
 - **Model files.** A kit downloads into its own Hugging Face cache (by default `~/.cache/huggingface` of your
   user), not TwinSpark's (`/var/lib/twinspark/hf-cache`). The same checkpoint used by both takes disk twice.
 - **The first start is long.** The image, the checkpoint (and for DeepSeek, ~200 GB of tables and the weight
-  files) come first. `tsm kit prepare` does that beforehand while TwinSpark's model keeps serving. DeepSeek's
+  files) come first. `tsm kit prepare` does that beforehand. DeepSeek 1017's
   preparation writes two ~106 GB files and competes for memory with a large loaded model, so stop the model
   for that part.
 

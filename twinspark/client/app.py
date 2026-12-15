@@ -428,6 +428,9 @@ def create_client_app(session: ClientSession, local_key: str, *, web_dir: Option
     from .cookbook_local import add_cookbook_routes
     add_cookbook_routes(app, session, connected)
 
+    from .kits_local import add_kit_routes
+    add_kit_routes(app, session, connected)
+
     # ---- client: benchmarks from this computer --------------------------------------------------
     from .bench_local import add_bench_routes
     add_bench_routes(app, session, connected)

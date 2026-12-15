@@ -2,7 +2,7 @@
 
     tsm kit                          # the kits, and which one serves
     tsm kit get NAME                 # clone the kit's repository (~/twinspark-kits/NAME)
-    tsm kit update NAME              # pull the author's newest version
+    tsm kit update NAME              # sync the catalog pin (or fast-forward an unpinned kit)
     tsm kit prepare NAME             # its one-time set-up (downloads, image), TwinSpark's model keeps serving
     sudo tsm kit start NAME          # TwinSpark's model stops, the kit's start.sh runs, the gateway forwards to it
     sudo tsm kit stop NAME           # the kit's stop.sh; nothing serves until you activate a profile
@@ -145,16 +145,25 @@ def _api_quiet(args, method: str, path: str) -> Any:
     return r.json()
 
 
+def _verify_revision(kit: kits.Kit, path: Path) -> None:
+    if kit.revision and _output(["git", "rev-parse", "HEAD"], cwd=path) != kit.revision:
+        sys.exit(f"{path} is not at {kit.revision}. Review local work, then run tsm kit update {kit.name}.")
+
+
 def _get(args, kit: kits.Kit) -> None:
     _, home, _ = _user()
     path = _checkout(args, kit, home)
     if (path / ".git").exists():
-        print(f"{path} exists already: tsm kit update {kit.name} pulls the newest version")
+        _verify_revision(kit, path)
+        print(f"{path} exists already")
     else:
         if _run(["mkdir", "-p", str(path.parent)], cwd=home) != 0:      # as the user: the folder is theirs
             sys.exit(f"cannot create {path.parent}")
-        if _run(["git", "clone", kit.repo, str(path)], cwd=path.parent) != 0:
+        flags = ["--no-checkout"] if kit.revision else []
+        if _run(["git", "clone", *flags, kit.repo, str(path)], cwd=path.parent) != 0:
             sys.exit(f"git clone {kit.repo} failed")
+        if kit.revision and _run(["git", "checkout", "--detach", kit.revision], cwd=path):
+            sys.exit(f"cannot check out the pinned recipe {kit.revision}")
     print(f"\n{kit.title}\n  {path}\n\nBefore the first start:")
     for r in kit.requirements:
         print(f"  - {r}")
@@ -167,6 +176,13 @@ def _update(args, kit: kits.Kit) -> None:
     path = _checkout(args, kit, home)
     _owned(path, uid)
     # as the user: root's git refuses a repository that belongs to someone else ("dubious ownership")
+    if kit.revision:
+        if _run(["git", "fetch", kit.repo, kit.revision], cwd=path) or _run(
+                ["git", "checkout", "--detach", kit.revision], cwd=path):
+            sys.exit("could not select the pinned recipe; review git status in the checkout")
+        _verify_revision(kit, path)
+        print(f"{kit.name}: pinned at {kit.revision}")
+        return
     before = _output(["git", "rev-parse", "--short", "HEAD"], cwd=path)
     if _run(["git", "pull", "--ff-only"], cwd=path) != 0:
         sys.exit("git pull failed (local changes? see git status in the checkout)")
@@ -185,6 +201,11 @@ def _prepare(args, kit: kits.Kit) -> None:
     path = _checkout(args, kit, home)
     _owned(path, uid)
     script = _script(path, kit.prepare)
+    if not args.dir:
+        _verify_revision(kit, path)
+    if kit.vision_container:
+        _ask(args, "Prepare stock 1214 on the idle pair? Check MODEL_DIR first: the worker mirror is replaced.")
+        sys.exit(_run([str(script)], cwd=path, env=kit.launch_env()))
     if kit.prepare_needs_idle:
         print(f"note: {kit.name}'s preparation writes large files and competes for the Sparks' shared memory with "
               f"a loaded model: stop TwinSpark's model first (tsm stop) if it is large")
@@ -200,6 +221,10 @@ def _start(args, kit: kits.Kit) -> None:
         sys.exit(f"{path} does not exist: tsm kit get {kit.name}")
     _owned(path, uid)
     script = _script(path, kit.start)
+    if not args.dir:
+        _verify_revision(kit, path)
+    if kit.vision_container and args.extra:
+        sys.exit("this kit reserves its loopback and model settings; use scripts/local.sh, not extra flags")
     port = args.port or kit.port
     api = _api(args)
     status = api("GET", "/api/v1/status")
@@ -211,7 +236,7 @@ def _start(args, kit: kits.Kit) -> None:
     handed = api("POST", f"/api/v1/kits/{kit.name}/handover",
                  json={"confirm": kit.name, "aliases": args.alias or None, "port": port}, timeout=900)
     _memory_report(kit, handed)
-    env = kit.env(port)
+    env = kit.launch_env(port)
     print(f"[tsm] running {script.relative_to(path)} in {path} ({' '.join(f'{k}={v}' for k, v in env.items())})",
           flush=True)
     try:
@@ -271,12 +296,14 @@ def _stop(args, kit: kits.Kit) -> None:
     path = _checkout(args, kit, home)
     api = _api(args)
     ext = api("GET", "/api/v1/kits").get("external") or {}
-    port = ext.get("port") if ext.get("kit") == kit.name else None
-    if (path / kit.stop.removeprefix("./")).is_file():
+    if ext.get("kit") != kit.name:
+        sys.exit(f"{kit.name} is not the tracked kit; no stop script was run")
+    port = ext.get("port")
+    if not ext.get("revision") and (path / kit.stop.removeprefix("./")).is_file():
         _owned(path, uid)
-        _run([str(_script(path, kit.stop))], cwd=path, env=kit.env(port))
+        _run([str(_script(path, kit.stop))], cwd=path, env=kit.launch_env(port))
     else:
-        print(f"[tsm] no checkout at {path}: TwinSpark stops the kit's containers by name", file=sys.stderr)
+        print("[tsm] TwinSpark stops the tracked containers by name", file=sys.stderr)
     # Whatever the kit's stop reported: TwinSpark looks at both Sparks itself. A stop script that could not reach
     # node B can still end with success, and a rank left there holds that Spark's memory.
     res = api("POST", "/api/v1/kits/detach", json={"stop": True, "kit": kit.name}, timeout=300)
@@ -293,6 +320,9 @@ def _status(args) -> None:
     if not ext:
         print("no kit serves: TwinSpark's own model (if any) does — tsm status")
         return
+    if ext.get("state") == "preparing":
+        print(f"{ext['kit']}: preparing on the idle pair; see the workstation client for progress")
+        return
     print(f"{ext['kit']}: {ext.get('state')} on {ext.get('url')}, model {', '.join(ext.get('aliases') or [])}"
           + (f" (served as {ext['served']})" if ext.get("served") else ""))
 
@@ -308,6 +338,11 @@ def cmd_kit(args, api) -> None:
         kit = kits.get(args.name)
     except kits.KitError as exc:
         sys.exit(str(exc))
+    if args.action == "managed":
+        from .managed_kits import run_step
+        if not args.yes:
+            sys.exit("managed kit steps require confirmation from the workstation client")
+        return run_step(kit)
     {"get": _get, "update": _update, "prepare": _prepare, "start": _start, "stop": _stop}[args.action](args, kit)
 
 
@@ -316,9 +351,10 @@ cmd_kit.local = True  # type: ignore[attr-defined]     # builds its own API clie
 
 def add_parsers(sub, cmd) -> None:
     s = cmd("kit", cmd_kit, "model set-ups run by their author's own scripts (Mia's AI Lab), via TwinSpark's gateway")
-    s.add_argument("action", nargs="?", choices=["list", "get", "update", "prepare", "start", "stop", "status"])
+    s.add_argument("action", nargs="?", choices=["list", "get", "update", "prepare", "start", "stop", "status",
+                                               "managed"])
     s.add_argument("name", nargs="?")
-    s.add_argument("--dir", help=f"the kit's checkout (default ~/{KITS_HOME}/NAME of the user running it)")
+    s.add_argument("--dir", help=f"explicit trusted checkout (prepare/start skip the pin; default ~/{KITS_HOME}/NAME)")
     s.add_argument("--alias", action="append", help="start: the alias(es) the gateway routes to the kit")
     s.add_argument("--port", type=int, help="start: the kit's port on 127.0.0.1 (default: the kit's own)")
     s.add_argument("--yes", "-y", action="store_true", help="do not ask")

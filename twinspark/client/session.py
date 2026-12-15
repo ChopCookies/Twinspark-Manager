@@ -357,11 +357,17 @@ class ClientSession:
                          "reachable": bool(facts) and "error" not in facts,
                          "ok": bool(v) and _minor(v) == _minor(node_version)}
         routes = st.get("routes") or []
-        ready = [r for r in routes if r.get("backends")]
+        ready = [r for r in routes if r.get("backends") and not r.get("down_reason")
+                 and r.get("status", "serving") == "serving"]
         active = st.get("active")
+        external = st.get("external") or {}
+        if external:
+            ready = [r for r in ready if external.get("state") == "serving"
+                     and r.get("revision") == f"kit:{external.get('kit')}"]
         return {"agents": agents,
                 "agents_ok": bool(agents) and all(a["ok"] for a in agents.values()),
-                "model": {"active": active, "ready": bool(active and ready), "busy": st.get("busy"),
+                "model": {"active": active, "kit": external.get("kit"), "ready": bool((active or external) and ready),
+                          "busy": st.get("busy"),
                           "aliases": [r.get("alias") for r in ready],
                           "dry_run": any(a.get("runtime_mode") == "dry-run" for a in agents.values())}}
 

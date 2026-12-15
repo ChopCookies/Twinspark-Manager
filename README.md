@@ -102,6 +102,11 @@ and tries to read the API keys; if your SSH user cannot read the vault, paste th
 `sudo tsm init --show` on Spark A. **Get started** checks both nodes and shows what to do next.
 See the [workstation client guide](docs/client.md) for connection and key storage options.
 
+**Mia's AI Lab on two Sparks:** in the SSH-connected workstation client, open
+**Cookbook → TensorFold kits**. Prepare and start DeepSeek V4.1 Flash **1214** (EXL3 mul1), the
+separate **1017** checkpoint, or Qwen3.8 Flash Next. These use pinned launchers, not vLLM flags.
+The [kit guide](docs/kits.md) covers storage, trust, prerequisites and switching back.
+
 Without the client it works as before: `ssh -L 8443:localhost:8443 you@node-a`, browse to
 <http://localhost:8443/> and paste the management key (`tsm init --show` prints it again).
 

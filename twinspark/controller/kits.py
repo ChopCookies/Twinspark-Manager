@@ -47,7 +47,7 @@ def state(ctrl: "Controller") -> Optional[dict[str, Any]]:
 async def probe(url: str) -> tuple[bool, Optional[str]]:
     """(healthy, served model id) of a kit's server: ``/health`` 200, the id from ``/v1/models``."""
     try:
-        async with httpx.AsyncClient(timeout=HEALTH_TIMEOUT_S) as c:
+        async with httpx.AsyncClient(timeout=HEALTH_TIMEOUT_S, trust_env=False) as c:
             r = await c.get(f"{url}/health")
             if r.status_code != 200:
                 return False, None
@@ -73,9 +73,22 @@ def _aliases(kit: kits.Kit, aliases: Optional[list[str]]) -> list[str]:
 
 
 async def handover(ctrl: "Controller", name: str, aliases: Optional[list[str]] = None,
-                   port: Optional[int] = None, actor: str = "user") -> dict[str, Any]:
+                   port: Optional[int] = None, actor: str = "user", *, revision: Optional[str] = None,
+                   preparing: bool = False, context_length: Optional[int] = None) -> dict[str, Any]:
     from .controller import BusyError
     kit = kits.get(name)
+    if revision is not None and (not kit.revision or revision != kit.revision):
+        raise KitStateError("the workstation and node A disagree on the kit revision; update both first")
+    if revision and set(ctrl.agents) != {"A", "B"}:
+        raise KitStateError("managed kits need both A and B")
+    if revision:
+        # A workstation must not bypass dry-run or launch on top of a hand-started engine.
+        facts = await ctrl.refresh_hardware()
+        for node in ("A", "B"):
+            if facts.get(node, {}).get("runtime_mode") != "docker":
+                raise KitStateError(f"node {node} must be reachable and in Docker mode, not dry-run")
+            if facts[node].get("foreign_inference"):
+                raise KitStateError(f"stop the external engine on node {node} first (Diagnostics)")
     use = _aliases(kit, aliases)
     port = port or kit.port
     if not 1024 <= port <= 65535:
@@ -87,6 +100,15 @@ async def handover(ctrl: "Controller", name: str, aliases: Optional[list[str]] =
     cur = state(ctrl)
     if cur:
         raise KitStateError(f"the kit {cur['kit']} is still tracked: stop it first (tsm kit stop {cur['kit']})")
+    if preparing:
+        if not revision or ctrl.active():
+            raise KitStateError("stop the active model before preparing a pinned kit")
+        # Reserve the idle pair without ever stopping a profile or claiming ownership of running containers.
+        reservation = {"kit": name, "title": kit.title, "state": "preparing", "aliases": [], "containers": {},
+                       "since": time.time(), "revision": revision, "by": actor}
+        ctrl.store.kv_set(kits.STATE_KEY, reservation)
+        ctrl._audit(actor, "kit.prepare", f"kit/{name}", {"revision": revision})
+        return {"external": reservation}
     # Always, not only with an active model: a failed switch or an unreachable node can leave a TwinSpark
     # container behind, and the kit must never load next to one (on GB10, running out of memory freezes the node).
     was_active = bool(ctrl.active())
@@ -95,10 +117,16 @@ async def handover(ctrl: "Controller", name: str, aliases: Optional[list[str]] =
         raise HandoverError(f"TwinSpark's containers could not be stopped on every Spark: {job.error}")
     # the stop job's step reads "stopped [<node:container>, …]": an empty list means nothing was running
     stopped = [s.message for s in job.steps if s.message and s.message != "stopped []"]
-    memory = await settle_memory(ctrl, reclaim=was_active or bool(stopped))
+    # stop() just released its lock; keep activation and another handover out during the settling polls.
+    async with ctrl._lock:
+        memory = await settle_memory(ctrl, reclaim=was_active or bool(stopped))
     rec = {"kit": kit.name, "title": kit.title, "state": "starting", "aliases": use, "port": port,
            "url": f"http://127.0.0.1:{port}", "served": None, "containers": {n: kit.container for n in ctrl.agents},
            "since": time.time(), "by": actor}
+    if kit.vision_container:
+        rec["sidecars"] = {"A": kit.vision_container}
+    if revision:
+        rec.update(revision=revision, context_length=context_length)
     ctrl.store.kv_set(kits.STATE_KEY, rec)
     for a in use:
         ctrl.gateway.set_route(a, [], kit.served_name, revision_id=f"kit:{kit.name}", keyless=True)
@@ -138,8 +166,11 @@ async def settle_memory(ctrl: "Controller", reclaim: bool = True) -> dict[str, d
     return out
 
 
-async def attach(ctrl: "Controller", name: str, actor: str = "user") -> dict[str, Any]:
+async def attach(ctrl: "Controller", name: str, actor: str = "user", *,
+                 since: Optional[float] = None) -> dict[str, Any]:
     rec = state(ctrl)
+    if since is not None and (not rec or rec["since"] != since):
+        raise KitStateError("the kit handover has changed")
     if not rec or rec["kit"] != name:
         raise KitStateError(f"the kit {name} was not handed the Sparks (tsm kit start {name} does that first)")
     if rec["state"] != "starting":
@@ -150,9 +181,12 @@ async def attach(ctrl: "Controller", name: str, actor: str = "user") -> dict[str
         raise KitStateError(f"the kit {name} changed while checking its health")
     if not healthy:
         raise KitStateError(f"the kit's server does not answer on {rec['url']}/health")
+    if (rec.get("revision") or kit.vision_container) and served != kit.served_name:
+        raise KitStateError(f"expected {kit.served_name} from /v1/models, got {served!r}")
     served = served or kit.served_name
     for a in rec["aliases"]:
-        ctrl.gateway.set_route(a, [rec["url"]], served, revision_id=f"kit:{kit.name}", keyless=True)
+        ctrl.gateway.set_route(a, [rec["url"]], served, revision_id=f"kit:{kit.name}", keyless=True,
+                               max_model_len=rec.get("context_length"))
     rec.update(state="serving", served=served, attached_at=time.time())
     ctrl.store.kv_set(kits.STATE_KEY, rec)
     ctrl._audit(actor, "kit.attach", f"kit/{name}", {"aliases": rec["aliases"], "served": served})
@@ -160,10 +194,12 @@ async def attach(ctrl: "Controller", name: str, actor: str = "user") -> dict[str
 
 
 async def detach(ctrl: "Controller", stop_containers: bool, actor: str = "user",
-                 name: Optional[str] = None) -> dict[str, Any]:
+                 name: Optional[str] = None, since: Optional[float] = None) -> dict[str, Any]:
     rec = state(ctrl)
     if not rec:
         return {"external": None, "stopped": []}
+    if since is not None and rec["since"] != since:
+        raise KitStateError("the kit handover has changed")
     if name and rec["kit"] != name:
         raise KitStateError(f"the kit serving is {rec['kit']}, not {name}")
     for a in rec.get("aliases") or []:
@@ -182,22 +218,24 @@ async def stop_containers_of(agents: dict[str, Any], rec: dict[str, Any]) -> tup
     """Stop the kit's containers by name on each Spark (a container that is not running is not a problem)."""
     stopped: list[str] = []
     problems: list[str] = []
-    for node, cname in (rec.get("containers") or {}).items():
+    for node in (rec.get("containers") or {}):
         agent = agents.get(node)
         if agent is None:
             problems.append(f"node {node}: agent is not configured")
             continue
-        if not isinstance(cname, str):
-            continue
         try:
             running = {c.get("name") for c in (await agent.call("foreign_list", timeout=30))["foreign"]}
-            if cname not in running:
-                continue
-            await agent.call("foreign_stop", name=cname, confirm=cname, timeout=120)
-            stopped.append(f"{node}:{cname}")
         except AgentActionError as exc:
             problems.append(f"node {node}: {exc.detail}")
-            log.warning("could not stop the kit container %s on node %s: %s", cname, node, exc.detail)
+            continue
+        for cname in kits.container_names(rec, node):
+            if cname in running:
+                try:
+                    await agent.call("foreign_stop", name=cname, confirm=cname, timeout=120)
+                    stopped.append(f"{node}:{cname}")
+                except AgentActionError as exc:
+                    problems.append(f"node {node}: {cname}: {exc.detail}")
+                    log.warning("could not stop the kit container %s on node %s: %s", cname, node, exc.detail)
     return stopped, problems
 
 
@@ -206,7 +244,9 @@ async def watch(ctrl: "Controller") -> Optional[str]:
     rec = state(ctrl)
     if not rec or rec.get("state") != "serving":
         return None
-    healthy, _ = await probe(rec["url"])
+    healthy, served = await probe(rec["url"])
+    if rec.get("revision") and served != rec["served"]:
+        healthy = False
     current = state(ctrl)
     if not current or current.get("state") != "serving" or current.get("since") != rec.get("since"):
         return None                                # handed back meanwhile
@@ -225,7 +265,8 @@ async def reattach(ctrl: "Controller") -> None:
         return
     for a in rec["aliases"]:
         ctrl.gateway.set_route(a, [rec["url"]] if rec.get("state") == "serving" else [],
-                               rec.get("served") or rec["kit"], revision_id=f"kit:{rec['kit']}", keyless=True)
+                               rec.get("served") or rec["kit"], revision_id=f"kit:{rec['kit']}", keyless=True,
+                               max_model_len=rec.get("context_length"))
     if rec.get("state") == "serving":
         await watch(ctrl)
     else:

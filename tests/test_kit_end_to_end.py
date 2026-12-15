@@ -47,7 +47,8 @@ def checkout():
         if owner is None or not shutil.which("runuser"):
             pytest.skip("as root, the kit's scripts need a normal user with a login shell to run as")
         env["SUDO_USER"] = owner.pw_name
-    top = Path(tempfile.mkdtemp(prefix="tsm-kit-", dir="/tmp"))       # not pytest's tmp_path: that is 0700
+    # sudo needs a parent traversable by the login user. Otherwise respect the test host's temp directory.
+    top = Path(tempfile.mkdtemp(prefix="tsm-kit-", dir="/tmp" if owner else None))
     top.chmod(0o755)
     path = top / "kit"
     shutil.copytree(FAKE, path)
@@ -68,7 +69,8 @@ def checkout():
 
 async def tsm(demo, env: dict[str, str], *args: str) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "twinspark.cli", "--api", demo.url, "--key", demo.key, *args,
+        # A generated URL-safe key can begin with a dash; keep it in the same argument as the option.
+        sys.executable, "-m", "twinspark.cli", "--api", demo.url, f"--key={demo.key}", *args,
         env={**os.environ, **env}, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT)
     out, _ = await asyncio.wait_for(proc.communicate(), 120)

@@ -68,7 +68,8 @@ function clientStates(st) {
     agents.map(([n, a]) => `node ${n}: ${a.version || "?"}${a.runtime_mode ? " (" + a.runtime_mode + ")" : ""}${a.reachable === false ? " — not reachable" : a.ok ? "" : " — version differs"}`).join(" · ");
   const act = model.active;
   const modelDetail = !s.client_connected ? "Checked once connected." : model.ready
-    ? `${act ? act.profile : "?"} serving ${(model.aliases || []).join(", ")}${model.dry_run ? " (dry run: simulated)" : ""}`
+    ? `${act ? act.profile : model.kit || "?"} serving ${(model.aliases || []).join(", ")}${model.dry_run ? " (dry run: simulated)" : ""}`
+    : model.kit ? `${model.kit} is not serving yet`
     : act ? `${act.profile} is active but not serving yet` : "No model is active. Switch to a recipe on Profiles.";
   return [["Client connected", !!s.client_connected, linkDetail], ["Agents compatible", !!s.agents_compatible, agentDetail], ["Model ready", !!s.model_ready, modelDetail]];
 }

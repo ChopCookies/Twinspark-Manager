@@ -2,6 +2,7 @@
   "name": "mia-qwen3.8-flash-next-tensorfold",
   "title": "Qwen3.8 Flash Next — NVFP4 on TensorFold with MTP drafts (Mia's AI Lab)",
   "repo": "https://github.com/MiaAI-Lab/Qwen3.8-Flash-Dual-DGX-Sparks-TensorFold",
+  "revision": "dc05c912342ec19467b3b7b686888de763f2ada1",
   "author": "Mia's AI Lab, on TensorFold",
   "license": "Apache-2.0",
   "engine": "TensorFold native (Zig), published image",
