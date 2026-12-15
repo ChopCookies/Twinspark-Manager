@@ -1,0 +1,38 @@
+{
+  "name": "mia-glm-5.3-flash-tensorfold-1104",
+  "title": "GLM 5.3 Flash — EXL3 4 bpw, TP2 + MTP on TensorFold 1104 (experimental)",
+  "repo": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104",
+  "author": "Mia's AI Lab, on TensorFold",
+  "license": "Apache-2.0",
+  "engine": "TensorFold native (Zig), image built on node A",
+  "model": "Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold",
+  "served_name": "GLM-5.3-Flash",
+  "container": "glm53-spark",
+  "port": 8020,
+  "aliases": ["default", "glm"],
+  "script_settings": {
+    "TP": "2",
+    "DRAFTER": "mtp",
+    "ABLIT": "0",
+    "FP8": "0"
+  },
+  "min_available_gib": 100,
+  "measured": {
+    "single_stream_tok_s": 37.47,
+    "aggregate_c4_tok_s": 57.6,
+    "note": "The source's 2026-11-03 MTP drafter probe in docs/speed/RESULTS.md, not a TwinSpark validation or benchmark of the current upstream defaults. Its headline 47.8 tok/s single-stream and 87.3 at four streams use the separate non-commercial DFlash2 drafter, which this kit does not select."
+  },
+  "requirements": [
+    "Two 128 GB DGX Sparks with a CUDA 13-compatible driver, cabled on ConnectX-7 with IPv4 addresses on one subnet; key-based ssh, Docker with the NVIDIA runtime and BuildKit, rsync and rdma-core on both.",
+    "Copy scripts/local.sh.example to scripts/local.sh in the checkout and set WORKER=<user>@<node B's CX7 address>. TwinSpark's injected TP=2, DRAFTER=mtp, ABLIT=0 and FP8=0 take precedence over local.sh and .env.",
+    "The source downloads Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold at its pinned revision (~164 GiB), builds the engine image on node A, and sends the image and weights to node B. Install the hf CLI for downloads.",
+    "Allow ~40 GiB for the image and ~180 GiB for the checkpoint on each Spark. WORKER_WEIGHTS=nfs can avoid the second checkpoint copy when node A exports it read-only to node B.",
+    "The source's start preflight requires 100 GiB available per Spark, counted as MemAvailable plus parked pages. CONTEXT=auto fits up to the 1,048,576-token window into the actual room; inspect rank 0's KV pool and prompt-cache startup lines."
+  ],
+  "notes": [
+    "Experimental: researched against upstream 6c55c20d (2026-11-21), not run on TwinSpark hardware. Recipe 1104 has a different engine and patch lineage from the older GLM TensorFold recipe; it is not an update to that checkout.",
+    "This kit uses the checkpoint's own MTP head for preparation and serving, so it does not download the default incoai DFlash2 weights (CC BY-NC-ND 4.0). Model and engine licenses still apply. The author's DFlash2 headline speed is not this kit's MTP speed.",
+    "The source's FP8 KV pool and prompt cache share unified memory with the model. Context and concurrency depend on the free memory at each start. The launcher's memory guard stops both ranks if available memory remains under 2.5 GiB.",
+    "Vision is enabled by the source; video requires a separate WITH_VIDEO=1 image build. The kit fixes the stock EXL3 TP2 lane; the source's FP8 TP4 and gated Ablit lanes are not selected."
+  ]
+}

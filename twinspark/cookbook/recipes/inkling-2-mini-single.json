@@ -1,0 +1,58 @@
+{
+  "name": "inkling-2-mini-single",
+  "description": "Inkling 2 Mini on one 128 GB Spark with 262K context and the bundled DSpark draft head. Uses NVIDIA's tested dedicated vLLM image; no released vLLM version served this lane when it was published.",
+  "tags": ["inkling", "dspark", "experimental"],
+  "simple": {
+    "model": "thinkingmachines/Inkling-2-Mini",
+    "quantization": "nvfp4",
+    "topology": "single-a",
+    "context_length": 262144,
+    "concurrency": 1,
+    "thinking": true,
+    "tool_calling": false,
+    "api_alias": "default",
+    "extra_aliases": ["inkling-mini"]
+  },
+  "behaviour": {
+    "reasoning_parser": "inkling",
+    "manage_thinking_kwarg": false
+  },
+  "advanced": {
+    "prefix_cache": true,
+    "max_num_seqs_vllm_default": true,
+    "gpu_memory_utilization": 0.8,
+    "speculative_config": {
+      "method": "dspark",
+      "num_speculative_tokens": 7,
+      "draft_sample_method": "probabilistic"
+    }
+  },
+  "runtime_adapter": "custom",
+  "distributed_backend": "mp",
+  "verification": "experimental",
+  "image_hint": "vllm/vllm-openai:inkling-2-mini",
+  "source": {
+    "title": "Inkling 2 Mini — NVIDIA single-Spark DSpark recipe",
+    "url": "https://github.com/NVIDIA/local-ai-inference-recipes/blob/acef2a320c22eb3e1b530e5315253c0dc8932d25/models/thinkingmachines/inkling-2-mini/dgx-spark/linux/vllm/128gb/fp4-fp8-mixed/recipe.yaml",
+    "author": "NVIDIA local-ai-inference-recipes (recipe and measurement)",
+    "upstream_commit": "acef2a320c22eb3e1b530e5315253c0dc8932d25",
+    "performance_url": "https://github.com/NVIDIA/local-ai-inference-recipes/blob/acef2a320c22eb3e1b530e5315253c0dc8932d25/models/thinkingmachines/inkling-2-mini/dgx-spark/linux/vllm/128gb/fp4-fp8-mixed/performance.yaml",
+    "backend_version": "0.1.dev25855+g7cb5dae22",
+    "image_digest": "sha256:c2dc759f5984f69c1e2418c6af7c26eb756f5ed2a8934c768ae1253645d1449e",
+    "measured": {
+      "single_stream_tok_s": 56.61,
+      "note": "NVIDIA, 2026-11-24: one 128 GB DGX Spark, SPEED-Bench coding, concurrency 1, 8,192 output tokens; mean across two fresh server starts (56.48 and 56.75 tok/s), using the dedicated inkling-2-mini image at the cited digest. Not measured with TwinSpark."
+    },
+    "requirements": [
+      "One DGX Spark with 128 GB shared memory and image vllm/vllm-openai:inkling-2-mini. Pin resolves this mutable tag and compares it with NVIDIA's measured digest. The source image includes vllm-project/vllm#69028; stock vLLM 0.34.0 does not serve this model.",
+      "Checkpoint thinkingmachines/Inkling-2-Mini on node A. Pin fixes its commit and TwinSpark stages it. The DSpark draft head is bundled in this checkpoint; there is no separate drafter download."
+    ],
+    "notes": [
+      "The checkpoint uses mixed FP4/FP8 precision; nvfp4 is the recipe's sizing label, not a request to convert all weights. Pin reads the actual checkpoint size.",
+      "The source command does not override KV dtype, weight loader, max-num-seqs or a tool-call parser; this port also leaves those choices to the image. Concurrency 1 records the benchmark workload, not a claim that only one request can run.",
+      "TwinSpark explicitly enables vLLM's default prefix caching (vllm/config/cache.py); NVIDIA's command leaves the default implicit.",
+      "NVIDIA labels the lane experimental. The dedicated tested image is used instead of drifting to a newer nightly with different flags. Check image compatibility and run a smoke test after Pin.",
+      "This recipe runs on node A only; it does not split the model over the pair."
+    ]
+  }
+}

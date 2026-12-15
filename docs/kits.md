@@ -2,7 +2,8 @@
 
 Some two-Spark set-ups are faster than anything a recipe can describe. They come with their own engine and
 launcher, and their authors update them almost every day. [Mia's AI Lab](https://mia-ai.net/models?for=spark%3A2)
-runs DeepSeek V4.1 Flash and Qwen3.8 Flash Next on TensorFold, a separate engine written in Zig.
+runs DeepSeek V4.1 Flash, Qwen3.8 Flash Next, GLM 5.3 Flash and Inkling 2 Small on TensorFold, a separate
+engine written in Zig.
 
 A **kit** runs such a set-up exactly as its author publishes it. TwinSpark steps aside and keeps your
 endpoint:
@@ -19,8 +20,16 @@ Your apps keep TwinSpark's address, keys and model names. A switch to a TwinSpar
 |---|---|---|---|---|
 | `mia-deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017, EXL3 2.9 bpw on TensorFold | 80.7 tok/s (code 118) | 112 GiB per Spark | ~530 GB on A, ~310 GB on B |
 | `mia-qwen3.8-flash-next-tensorfold` | Qwen3.8 Flash Next NVFP4 on TensorFold, MTP drafts | 67.4 tok/s (390 at 16 requests) | ~102 GiB per Spark (1M window) | ~150 GB each |
+| `mia-glm-5.3-flash-tensorfold-1104` (experimental) | GLM 5.3 Flash EXL3 4 bpw, TP2 + MTP | 37.47 tok/s (Nov 3 MTP probe) | 100 GiB per Spark, including parked pages | ~220 GiB each |
+| `mia-inkling-2-small-tensorfold` (experimental) | Inkling 2 Small EXL3 2.55 bpw, TP2 + DSpark | 40.7 tok/s (83.4 at four requests) | ~111 GiB per Spark | ~228 GiB on A; image on B with NFS |
 
 `tsm kit` lists them. The numbers are the authors' own measurements. TwinSpark has not measured them.
+
+The new kits use their stock checkpoints on two Sparks. GLM selects the checkpoint's MTP head during
+preparation and serving; the author's headline 47.8 tok/s result uses a separate noncommercial DFlash2
+drafter. Inkling 2 Small uses the EXL3 quant that fits the pair. Upstream v1.2 has reports of repeated
+tool-call IDs, prompt-cache invalidation and KV-pool exhaustion; see the
+[December research note](notes/recipe-survey-2026-12-07.md) before using it for agent loops.
 
 ## Using one
 
@@ -41,6 +50,10 @@ sudo tsm kit start mia-qwen3.8-flash-next-tensorfold
 - free disk;
 - for DeepSeek, an NFS export of node A's Hugging Face cache to node B. The steps are in the kit's
   `docs/requirements.md`.
+
+Inkling uses `.env` with `WORKER1`, `MASTER_ADDR` and `MODEL_DIR`, plus a read-only NFS export of the
+checkpoint directory to node B (or an identical local copy). GLM 1104 uses `scripts/local.sh` with
+`WORKER`. Follow each kit's printed requirements; the Qwen example above does not configure the other kits.
 
 Apps then use the kit through TwinSpark's endpoint. The model name is `default`, or `qwen` / `deepseek`;
 `--alias` chooses others. The dashboard shows the kit and its state.
@@ -68,6 +81,11 @@ One kit serves at a time: stop a kit before you start it again or start another.
   kit's scripts: `HOST=127.0.0.1`, `PORT`, and `CONTAINER_NAME`. They win over the kit's own
   `scripts/local.sh`, so the containers always carry the name TwinSpark stops. Your apps reach the kit only
   through the gateway, with TwinSpark's keys. The gateway never sends TwinSpark's backend key to it.
+- **The selected lane is consistent across preparation, start and stop.** A kit may declare fixed
+  `script_settings`, passed as literal environment values. The GLM kit fixes TP2, MTP and the stock EXL3
+  checkpoint. Inkling fixes TP2, the stock checkpoint and `STOP_WORKERS=active`, so its stop script targets
+  the active pair. These values take precedence over the caller's environment and the upstream launcher's
+  local settings. Inspect them with `tsm kit get` or the kit JSON before preparing it.
 - **Nothing of TwinSpark's stays loaded.** The hand-over stops every TwinSpark container on both Sparks, also
   one that a failed switch left behind, and refuses while a Spark cannot be reached. On GB10, two engines in
   one Spark's memory freeze the machine.
@@ -101,6 +119,8 @@ A kit is one JSON file in `twinspark/cookbook/kits/`. It names:
 - the scripts, relative to the checkout;
 - `script_env`, if its scripts read the address, the port and the container name from other variables than
   `HOST`, `PORT` and `CONTAINER_NAME`;
+- `script_settings`, optional fixed string environment values used by prepare, start, failed-start cleanup
+  and stop. They cannot replace host, port or container bindings;
 - what it needs and what its author measured.
 
 Scripts outside the checkout, other hosts than GitHub and container names Docker would not accept are refused

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### December recipes and TensorFold kits
+
+- **Three experimental cookbook recipes:** `nemotron-3.5-super-vl-nvfp4-tp2` follows eugr's new
+  two-Spark LiLiCorr/DFlash lane on a matching local image; `qwen4-35b-a3b-fp8-single` and
+  `inkling-2-mini-single` use NVIDIA's dedicated single-Spark images. Separate drafters are staged with
+  their targets. Qwen4 and Nemotron include unmeasured text-only modes; source benchmarks retain their
+  original topology and image provenance.
+- **Two experimental TensorFold kits:** `mia-inkling-2-small-tensorfold` runs the stock EXL3 2.55 bpw
+  TP2 quant; `mia-glm-5.3-flash-tensorfold-1104` uses stock EXL3 TP2 with MTP instead of the default
+  noncommercial DFlash2 drafter. Requirements, memory estimates and known upstream limits are listed
+  before use. [December research](docs/notes/recipe-survey-2026-12-07.md)
+- **Fixed kit settings apply to preparation, start and stop.** A kit can declare literal
+  `script_settings`; the host, port and tracked container name remain reserved. Inkling's stop script
+  targets the active pair, and GLM's preparation selects the same MTP lane as serving.
+- **Community also lists NVIDIA's single-Spark vLLM recipes by default.** They import as `single-a`
+  and can be combined in split profiles. Custom `recipe_sources` lists are preserved; add the single-Spark
+  path from [the Cookbook guide](docs/cookbook.md#nvidias-recipes) to include them.
+
 ### NVIDIA's DGX Spark recipes
 
 NVIDIA now publishes its own DGX Spark recipes

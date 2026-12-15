@@ -61,6 +61,9 @@ class Kit:
     min_available_gib: float | None = None    # what the kit's start.sh checks on each Spark (shown, not enforced)
     prepare_needs_idle: bool = False          # its preparation competes with a loaded model for memory
     script_env: tuple[tuple[str, str], ...] = tuple(SCRIPT_ENV.items())     # what -> the variable's name
+    # Literal settings required by this kit's lane, also used during preparation and failed-start cleanup.
+    # These override the caller's environment; the loopback/port/container bindings remain reserved.
+    script_settings: tuple[tuple[str, str], ...] = ()
     measured: dict[str, Any] = field(default_factory=dict)
     requirements: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
@@ -68,13 +71,14 @@ class Kit:
     def env(self, port: Optional[int] = None) -> dict[str, str]:
         """What the kit's scripts are started with: loopback, the port, and the container name TwinSpark knows."""
         values = {"host": "127.0.0.1", "port": str(port or self.port), "container": self.container}
-        return {var: values[what] for what, var in self.script_env}
+        return {**dict(self.script_settings), **{var: values[what] for what, var in self.script_env}}
 
     def as_dict(self) -> dict[str, Any]:
         return {"name": self.name, "title": self.title, "repo": self.repo, "author": self.author,
                 "license": self.license, "engine": self.engine, "model": self.model,
                 "served_name": self.served_name, "container": self.container, "port": self.port,
                 "aliases": list(self.aliases), "min_available_gib": self.min_available_gib,
+                "script_settings": dict(self.script_settings),
                 "prepare_needs_idle": self.prepare_needs_idle, "measured": dict(self.measured),
                 "requirements": list(self.requirements), "notes": list(self.notes)}
 
@@ -129,12 +133,21 @@ def parse(doc: Any) -> Kit:
     if (not isinstance(env, dict) or set(env) - set(SCRIPT_ENV)
             or not all(isinstance(v, str) and _ENV_RE.match(v) for v in env.values())):
         raise KitError(f"{name}: script_env names environment variables for {', '.join(SCRIPT_ENV)}")
+    settings = doc.get("script_settings", {})
+    if (not isinstance(settings, dict) or len(settings) > 32
+            or not all(isinstance(k, str) and _ENV_RE.match(k) and isinstance(v, str)
+                       and len(v) <= 300 and not any(ord(c) < 32 for c in v)
+                       for k, v in settings.items())):
+        raise KitError(f"{name}: script_settings must map environment names to literal strings")
+    if set(settings) & (set(SCRIPT_ENV.values()) | set(env.values())):
+        raise KitError(f"{name}: script_settings cannot replace host, port or container bindings")
     return Kit(name=name, title=text("title"), repo=repo, author=text("author"), license=text("license", 60),
                engine=text("engine"), model=text("model"), served_name=text("served_name", 120),
                container=container, port=port, aliases=tuple(dict.fromkeys(aliases)),
                min_available_gib=float(mem) if mem is not None else None,
                prepare_needs_idle=bool(doc.get("prepare_needs_idle", False)), measured=measured,
                requirements=lists["requirements"], notes=lists["notes"], script_env=tuple(env.items()),
+               script_settings=tuple(settings.items()),
                **scripts)
 
 

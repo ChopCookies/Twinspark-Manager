@@ -1,0 +1,82 @@
+{
+  "name": "qwen4-35b-a3b-fp8-single",
+  "description": "Qwen4-35B-A3B FP8 on one 128 GB Spark, using the dedicated vLLM Qwen4 image and MTP3. NVIDIA's experimental lane; can be combined with a second single-Spark recipe in a split profile.",
+  "tags": ["qwen", "moe", "mtp", "vision", "experimental"],
+  "simple": {
+    "model": "Qwen/Qwen4-35B-A3B-FP8",
+    "quantization": "fp8",
+    "topology": "single-a",
+    "context_length": "auto",
+    "concurrency": 4,
+    "thinking": true,
+    "tool_calling": true,
+    "api_alias": "default",
+    "extra_aliases": ["qwen4"]
+  },
+  "behaviour": {
+    "reasoning_parser": "qwen4",
+    "tool_call_parser": "qwen4",
+    "manage_thinking_kwarg": false
+  },
+  "advanced": {
+    "kv_dtype": "fp8",
+    "prefix_cache": true,
+    "trust_remote_code": true,
+    "max_num_seqs": 4,
+    "max_num_batched_tokens": 4096,
+    "gpu_memory_utilization": 0.8,
+    "weight_loader": "instanttensor",
+    "tokenizer_mode": "qwen4",
+    "speculative_config": {"method": "mtp", "num_speculative_tokens": 3},
+    "compilation_config": {"cudagraph_mode": "FULL_AND_PIECEWISE"},
+    "env": {"VLLM_ENGINE_READY_TIMEOUT_S": "1800"},
+    "extra_vllm_flags": {"moe-backend": "triton"}
+  },
+  "runtime_adapter": "custom",
+  "distributed_backend": "mp",
+  "verification": "experimental",
+  "image_hint": "vllm/vllm-openai:qwen4",
+  "source": {
+    "title": "Qwen4-35B-A3B FP8 — NVIDIA single-Spark MTP3 recipe",
+    "url": "https://github.com/NVIDIA/local-ai-inference-recipes/blob/acef2a320c22eb3e1b530e5315253c0dc8932d25/models/qwen/qwen4-35b-a3b/dgx-spark/linux/vllm/fp8/recipe.yaml",
+    "author": "NVIDIA local-ai-inference-recipes (recipe and measurement)",
+    "upstream_commit": "acef2a320c22eb3e1b530e5315253c0dc8932d25",
+    "performance_url": "https://github.com/NVIDIA/local-ai-inference-recipes/blob/acef2a320c22eb3e1b530e5315253c0dc8932d25/models/qwen/qwen4-35b-a3b/dgx-spark/linux/vllm/fp8/performance.yaml",
+    "backend_version": "0.1.dev26393+gf247de72b",
+    "image_digest": "sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286",
+    "measured": {
+      "single_stream_tok_s": 43.08,
+      "note": "NVIDIA, 2026-12-04: one DGX Spark, SPEED-Bench coding, concurrency 1, 8,192 output tokens, dedicated qwen4 image at the cited digest. Inputs were 49–2,596 tokens; the 1M context configuration is not evidence of a tested 1M-token prompt. Not measured with TwinSpark."
+    },
+    "requirements": [
+      "One DGX Spark with 128 GB shared memory and image vllm/vllm-openai:qwen4. Pin resolves the mutable tag to its digest and compares it with NVIDIA's measured digest. The image must provide native Qwen4 tokenizer/rendering, reasoning/tool parsers, MTP and InstantTensor support; an ordinary released vLLM image is not a substitute.",
+      "Checkpoint Qwen/Qwen4-35B-A3B-FP8 on node A; Pin fixes its commit and TwinSpark stages it. MTP uses the draft head in the target checkpoint, so no separate drafter is needed."
+    ],
+    "notes": [
+      "NVIDIA labels this lane experimental. This port retains its FP8 checkpoint, auto context, MTP3, Triton MoE backend and Qwen4 parsers. It does not use eugr's separate NVFP4 checkpoint or qwen4 runtime mod.",
+      "Runs only on node A. The measured result belongs to the default mode and its exact image/flags; the text-only variant has no separate measurement.",
+      "TwinSpark explicitly enables vLLM's default prefix caching. It also adds VLLM_ENGINE_READY_TIMEOUT_S=1800 to allow Qwen4 engine registration on GB10 to finish; this readiness limit does not change the serving settings used for NVIDIA's measurement.",
+      "The text-only mode adds --language-model-only to omit the vision encoder and reject image inputs. Test the pinned image before using either mode for an application."
+    ]
+  },
+  "default_mode": "vision",
+  "modes": {
+    "vision": {
+      "title": "Text and images — NVIDIA recipe",
+      "description": "The dedicated Qwen4 image with the vision encoder loaded. NVIDIA measured text coding prompts.",
+      "patch": {},
+      "measured": {
+        "single_stream_tok_s": 43.08,
+        "note": "NVIDIA, 2026-12-04: one Spark, SPEED-Bench coding, concurrency 1, 8,192 output tokens. Inputs 49–2,596 tokens; not a 1M prompt or image benchmark."
+      }
+    },
+    "text-only": {
+      "title": "Text only",
+      "description": "Skips the vision encoder and rejects image inputs. Not measured separately.",
+      "patch": {
+        "advanced": {"extra_vllm_flags": {"language-model-only": true}}
+      },
+      "measured": {}
+    }
+  }
+}
