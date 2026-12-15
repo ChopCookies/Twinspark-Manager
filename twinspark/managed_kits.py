@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -100,6 +101,8 @@ def _source(kit: kits.Kit, base: Path, log: IO, env: dict[str, str], prepare: bo
 # Upstream rsync uses --delete. Keep its destination in a dedicated, marked directory; never let a
 # settings field select it. Check on B itself (its login user and home may be different from A's).
 _WORKER_DIR = """
+import shutil
+import sys
 from pathlib import Path
 home = Path.home().resolve()
 root = home / "twinspark-kits" / "managed" / "mia-deepseek-v4.1-flash-1214"
@@ -108,9 +111,17 @@ if target.resolve() != target:
     raise SystemExit("refusing a symlinked destination")
 marker = root / ".twinspark-mirror"
 if not marker.exists():
+    if sys.argv[1] != "prepare":
+        raise SystemExit("prepare the worker mirror first")
+    if target.exists():
+        raise SystemExit("refusing an existing unmarked worker directory")
     root.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(root).free < 300 * 1024**3:
+        raise SystemExit("allow 300 GiB free on the worker")
     target.mkdir()
     marker.touch(exist_ok=False)
+elif not target.is_dir() or marker.is_symlink() or not marker.is_file():
+    raise SystemExit("invalid worker mirror")
 print(target)
 """
 
@@ -124,7 +135,8 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
     # Inherit login paths and the user's HF/SSH access, never TSM_KEY or arbitrary engine overrides.
     env = {k: os.environ[k] for k in ("PATH", "USER", "LANG", "SSH_AUTH_SOCK", "HF_HOME")
            if k in os.environ}
-    env.update(HOME=str(home), PATH=f"{home}/.local/bin:{env.get('PATH', os.defpath)}")
+    # install.sh puts hf beside tsm in its virtualenv, not necessarily on a non-interactive SSH PATH.
+    env.update(HOME=str(home), PATH=f"{Path(sys.executable).parent}:{home}/.local/bin:{env.get('PATH', os.defpath)}")
     env.update(opts.environment(kit), STATE_DIR=str(base / "state"))
     prepare = step.action == "prepare"
     path = _source(kit, base, log, env, prepare)
@@ -139,9 +151,11 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
     _run(["docker", "info"], path, log, env, "Docker on A")
     _run([*worker, "docker info"], path, log, env, "SSH and Docker on B")
     if kit.name == DEEPSEEK:
-        remote = _run([*worker, shlex.join(["python3", "-c", _WORKER_DIR])], path, log, env,
-                      "Check dedicated worker mirror", capture=True)
         local = base / "weights"
+        if prepare and not local.exists() and shutil.disk_usage(base).free < 600 * 1024**3:
+            raise StepError("Allow 600 GiB free on node A for the first 1214 preparation")
+        remote = _run([*worker, shlex.join(["python3", "-c", _WORKER_DIR, step.action])], path, log, env,
+                      "Check worker mirror (allow 300 GiB on B for first prepare)", capture=True)
         if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", remote) or not remote.endswith(
                 f"/twinspark-kits/managed/{kit.name}/weights") or ".." in remote or local.resolve() != local:
             raise StepError("Unsafe weight directory")

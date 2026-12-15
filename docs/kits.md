@@ -58,7 +58,9 @@ one is still launching. Failed container stops stay tracked; fix connectivity an
 The [pinned recipe](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7)
 builds patched TensorFold, not a vLLM image. Its defaults are 1,048,576 tokens per stream, four streams
 and 1,572,864 tokens **shared**. It needs dual-rail ConnectX-7 RoCEv2, matched GPU clocks, local NVMe,
-NVIDIA Docker and rsync on both nodes, and Git and `hf` on A. No NFS is required. The source pin
+NVIDIA Docker and rsync on both nodes, and Git and `hf` on A (the client checks TwinSpark's virtualenv
+for `hf`). The managed first download checks for 600 GiB free on A and 300 GiB on B; also check
+Docker image and HF cache space if they use separate disks. No NFS is required. The source pin
 is a Git commit, not a guarantee of immutable weights or base images.
 
 Prepare first fetches the [stock EXL3 weights](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw)

@@ -6,6 +6,7 @@ import io
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -60,9 +61,9 @@ def test_worker_mirror_never_adopts_an_existing_unmarked_folder(tmp_path):
     target = tmp_path / "twinspark-kits" / "managed" / DEEPSEEK / "weights"
     target.mkdir(parents=True)
     (target / "mine").write_text("keep")
-    result = subprocess.run([sys.executable, "-c", managed_kits._WORKER_DIR], env={**os.environ, "HOME": str(tmp_path)},
-                            capture_output=True)
-    assert result.returncode != 0 and (target / "mine").read_text() == "keep"
+    result = subprocess.run([sys.executable, "-c", managed_kits._WORKER_DIR, "prepare"],
+                            env={**os.environ, "HOME": str(tmp_path)}, capture_output=True)
+    assert result.returncode != 0 and b"unmarked" in result.stderr and (target / "mine").read_text() == "keep"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="node A uses POSIX paths")
@@ -93,6 +94,11 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
 
     with pytest.raises(StepError, match="Prepare"):
         run("check")
+    monkeypatch.setattr(managed_kits.shutil, "disk_usage", lambda _: SimpleNamespace(free=100))
+    with pytest.raises(StepError, match="600 GiB"):
+        run("prepare")
+    assert not any(c[0][0] == "hf" for c in calls)
+    monkeypatch.setattr(managed_kits.shutil, "disk_usage", lambda _: SimpleNamespace(free=700 * 1024**3))
     run("prepare")
     assert calls[-2][0] == ["hf", "download", KIT.model, "--local-dir", str(base / "weights")]
     assert calls[-1][0] == [str(path / KIT.prepare)]
