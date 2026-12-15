@@ -98,7 +98,7 @@ def _source(kit: kits.Kit, base: Path, log: IO, env: dict[str, str], prepare: bo
     return path
 
 
-# Upstream rsync uses --delete. Keep its destination in a dedicated, marked directory; never let a
+# Both upstream rsyncs use --delete. Keep their destinations in a dedicated, marked tree; never let a
 # settings field select it. Check on B itself (its login user and home may be different from A's).
 _WORKER_DIR = """
 import shutil
@@ -106,23 +106,24 @@ import sys
 from pathlib import Path
 home = Path.home().resolve()
 root = home / "twinspark-kits" / "managed" / "mia-deepseek-v4.1-flash-1214"
-target = root / "weights"
-if target.resolve() != target:
-    raise SystemExit("refusing a symlinked destination")
+targets = (root / "weights", root / "assets")
+if any(p.resolve() != p or p.is_mount() for p in targets):
+    raise SystemExit("refusing a symlinked or mounted destination")
 marker = root / ".twinspark-mirror"
 if not marker.exists():
     if sys.argv[1] != "prepare":
         raise SystemExit("prepare the worker mirror first")
-    if target.exists():
+    if any(p.exists() for p in targets):
         raise SystemExit("refusing an existing unmarked worker directory")
-    root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if shutil.disk_usage(root).free < 300 * 1024**3:
         raise SystemExit("allow 300 GiB free on the worker")
-    target.mkdir()
+    for p in targets:
+        p.mkdir(mode=0o700)
     marker.touch(exist_ok=False)
-elif not target.is_dir() or marker.is_symlink() or not marker.is_file():
+elif not all(p.is_dir() for p in targets) or marker.is_symlink() or not marker.is_file():
     raise SystemExit("invalid worker mirror")
-print(target)
+print(root)
 """
 
 
@@ -156,10 +157,13 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
             raise StepError("Allow 600 GiB free on node A for the first 1214 preparation")
         remote = _run([*worker, shlex.join(["python3", "-c", _WORKER_DIR, step.action])], path, log, env,
                       "Check worker mirror (allow 300 GiB on B for first prepare)", capture=True)
-        if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", remote) or not remote.endswith(
-                f"/twinspark-kits/managed/{kit.name}/weights") or ".." in remote or local.resolve() != local:
+        cache = base / "cache"
+        if (not re.fullmatch(r"/[a-zA-Z0-9_./-]+", remote) or ".." in remote
+                or not remote.endswith(f"/twinspark-kits/managed/{kit.name}")
+                or local.resolve() != local or cache.is_symlink()):
             raise StepError("Unsafe weight directory")
-        env.update(MODEL_DIR=str(local), WORKER_MODEL_DIR=remote, MODEL_NAME=kit.model.split("/")[1])
+        env.update(MODEL_DIR=str(local), WORKER_MODEL_DIR=f"{remote}/weights", MODEL_NAME=kit.model.split("/")[1],
+                   CACHE_ROOT=str(cache), WORKER_ASSETS_DIR=f"{remote}/assets")
         if prepare:
             _run(["hf", "download", kit.model, "--local-dir", str(local)], path, log, env, "Download EXL3 weights")
     if prepare:

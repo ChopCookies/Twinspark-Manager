@@ -69,7 +69,8 @@ def checkout():
 
 async def tsm(demo, env: dict[str, str], *args: str) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "twinspark.cli", "--api", demo.url, "--key", demo.key, *args,
+        # A generated URL-safe key can begin with a dash; keep it in the same argument as the option.
+        sys.executable, "-m", "twinspark.cli", "--api", demo.url, f"--key={demo.key}", *args,
         env={**os.environ, **env}, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT)
     out, _ = await asyncio.wait_for(proc.communicate(), 120)

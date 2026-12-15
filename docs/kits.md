@@ -67,8 +67,8 @@ is a Git commit, not a guarantee of immutable weights or base images.
 
 Prepare first fetches the [stock EXL3 weights](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw)
 (~198 GiB) with `hf download`; upstream preparation only **syncs** them. It also downloads ~189 GiB of
-Engram shards, packs them and builds GPU assets. B's reserved mirror
-`~/twinspark-kits/managed/mia-deepseek-v4.1-flash-1214/weights` is synchronized with deletion:
+Engram shards, packs them and builds GPU assets. On B, both `weights/` and `assets/` under
+`~/twinspark-kits/managed/mia-deepseek-v4.1-flash-1214/` are synchronized with deletion:
 do not store other files there. In contrast, [1017](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/c7f2b85100f0a7b099c92a4e21825e30d93c9c51)
 uses mcg weights and NFS. Both versions now live in the same repository; never pull main for 1017.
 
@@ -107,7 +107,8 @@ One kit serves at a time: stop a kit before you start it again or start another.
 
 For manual 1214 installs, set `WORKER` and `FABRIC_PEER` in `scripts/local.sh` and run
 `hf download Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw --local-dir ~/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw`
-before preparing. Use a dedicated empty `WORKER_MODEL_DIR` on B. The CLI trusts your own local scripts.
+before preparing. Use dedicated empty `WORKER_MODEL_DIR` and `WORKER_ASSETS_DIR` directories on B.
+The CLI trusts your own local scripts.
 Review local changes before updating an old checkout. An explicit `--dir` on prepare/start selects your
 own trusted checkout without checking the pin; the GUI never uses that override.
 

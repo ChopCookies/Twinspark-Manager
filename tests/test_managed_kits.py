@@ -57,8 +57,9 @@ def test_no_freeform_commands_or_invalid_geometry(bad):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="node A is Linux")
-def test_worker_mirror_never_adopts_an_existing_unmarked_folder(tmp_path):
-    target = tmp_path / "twinspark-kits" / "managed" / DEEPSEEK / "weights"
+@pytest.mark.parametrize("mirror", ["weights", "assets"])
+def test_worker_mirror_never_adopts_an_existing_unmarked_folder(tmp_path, mirror):
+    target = tmp_path / "twinspark-kits" / "managed" / DEEPSEEK / mirror
     target.mkdir(parents=True)
     (target / "mine").write_text("keep")
     result = subprocess.run([sys.executable, "-c", managed_kits._WORKER_DIR, "prepare"],
@@ -79,7 +80,7 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
         if argv[:2] == ["git", "rev-parse"]:
             return PIN
         if argv[0] == "ssh" and capture:
-            return f"/home/spark/twinspark-kits/managed/{DEEPSEEK}/weights"
+            return f"/home/spark/twinspark-kits/managed/{DEEPSEEK}"
         return ""
 
     monkeypatch.setattr(managed_kits, "_run", fake)
@@ -102,7 +103,10 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
     run("prepare")
     assert calls[-2][0] == ["hf", "download", KIT.model, "--local-dir", str(base / "weights")]
     assert calls[-1][0] == [str(path / KIT.prepare)]
-    assert calls[-1][1]["WORKER_MODEL_DIR"].startswith("/home/spark/twinspark-kits/managed/")
+    remote = f"/home/spark/twinspark-kits/managed/{DEEPSEEK}"
+    assert calls[-1][1]["WORKER_MODEL_DIR"] == f"{remote}/weights"
+    assert calls[-1][1]["WORKER_ASSETS_DIR"] == f"{remote}/assets"
+    assert calls[-1][1]["CACHE_ROOT"] == str(base / "cache")
     with pytest.raises(StepError, match="Prepare"):
         run("launch", Settings(worker="other"))
     run("check")
