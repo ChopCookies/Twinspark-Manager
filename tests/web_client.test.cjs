@@ -821,4 +821,7 @@ test("the workstation offers managed kits only with matching SSH and controller 
   assert.match(c.run("kitCard(kit,{...pair,external:{kit:kit.name,state:'serving'}},ws)"), /kit-stop/);
   assert.doesNotMatch(c.run("nodeCard('A',{foreign_inference:[{name:'vision'}]}, {}, {sidecars:{A:'vision'}})"), /foreign vLLM/);
   assert.match(c.run("clientStates({states:{client_connected:true},node:{model:{ready:true,kit:'mia-1214'}}})[2][2]"), /mia-1214 serving/);
+  const connection = c.run("integrationAliasHtml({alias:'deepseek',kit:'mia-1214',status:'serving',context_length:1048576})");
+  assert.match(connection, /#\/cookbook\/kits/);
+  assert.doesNotMatch(connection, /#\/profiles\//);
 });

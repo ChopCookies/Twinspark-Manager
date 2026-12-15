@@ -228,6 +228,22 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
                 assert route.keyless and route.served_model == KIT.served_name
                 assert route.max_model_len == OPTIONS.context
                 assert session._summarize(c.status(), None)["model"]["ready"]
+                # Playground reads this catalog, not /v1/models. A planned profile must not hide a kit.
+                c.create_profile(draft("base", Topology.TP2))
+                catalog = (await ui.get("/api/v1/integrations")).json()
+                shown = {a["alias"]: a for a in catalog["aliases"] if a["status"] == "serving"}
+                assert set(shown) == {"default", "deepseek"}
+                assert shown["default"]["kit"] == DEEPSEEK and shown["default"]["recipe_commit"] == PIN
+                assert shown["default"]["context_length"] == OPTIONS.context
+                export = await ui.get("/api/v1/integrations/export", params={
+                    "client": "opencode", "alias": "deepseek", "base_url": "http://spark:8000/v1",
+                })
+                assert export.status_code == 200 and str(OPTIONS.context) in export.text
+                check = await ui.post("/api/v1/integrations/check", json={"alias": "deepseek"})
+                assert check.status_code == 202
+                assert (await cluster.wait_job(check.json()["job_id"])).state.value == "completed"
+                aliases = (await ui.get("/api/v1/integrations")).json()["aliases"]
+                assert next(a for a in aliases if a["alias"] == "deepseek")["latest_check"]["dry_run"]
                 mon["served"] = "other"
                 await ctl.watch(c)
                 assert not session._summarize(c.status(), None)["model"]["ready"]

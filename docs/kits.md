@@ -44,6 +44,8 @@ controller and agents never run the scripts. This is experimental; validate it o
    regular profile, Start stops that profile after the checks. Stop any other kit first.
 4. The dashboard shows the kit. Use the usual **OpenAI** gateway and keys, including in Playground.
    Managed launches verify the model ID before serving and advertise the configured context.
+   Integrations can export app settings and check protocol support per launch. Evaluation imports
+   still require an immutable profile revision.
    The upstream Anthropic endpoint is not exposed by this integration. Stop or switch to a profile
    to release both ranks and the 1214 vision container. A failed launch does not restore a prior profile.
 

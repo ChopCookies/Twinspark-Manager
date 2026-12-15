@@ -90,7 +90,7 @@ async def probe(client, alias, check, info):
             raise CheckProblem("fail", "Stream lacked text deltas or its completion marker.")
         return "SSE text deltas and the completion marker were received."
     if check == "tools":
-        if not info["configured_tools"] or not info["tool_parser"]:
+        if not info.get("kit") and (not info["configured_tools"] or not info["tool_parser"]):
             raise CheckProblem("unsupported", "Recipe needs tool calling and a model-appropriate tool parser.")
         body.update(max_tokens=128, tool_choice="auto", tools=[{"type": "function", "function": {
             "name": "twinspark_echo", "description": "Return a supplied value without any external action.",
@@ -159,10 +159,14 @@ async def check_alias(ctrl, alias: str, checks=None) -> Job:
     info = select_alias(ctrl, alias)
     if info["status"] != "serving" or not info["revision_id"]:
         raise ValueError("activate the recipe and wait for its alias to serve before running checks")
-    profile = ctrl.get_profile(info["profile"])
-    revision = profile.get_revision(info["revision_id"])
-    part = next(p for p in revision.parts() if alias in p.draft.simple.aliases)
-    if any(n not in ctrl.agents for n in part.required_nodes()):
+    if info.get("kit"):
+        nodes = ["A", "B"]
+    else:
+        profile = ctrl.get_profile(info["profile"])
+        revision = profile.get_revision(info["revision_id"])
+        part = next(p for p in revision.parts() if alias in p.draft.simple.aliases)
+        nodes = list(part.required_nodes())
+    if any(n not in ctrl.agents for n in nodes):
         raise ValueError("agents for this alias are not configured")
     job = Job(job_id=f"compatibility-{secrets.token_hex(5)}", kind="compatibility",
               profile_revision=info["revision_id"], payload={
@@ -185,7 +189,7 @@ async def check_alias(ctrl, alias: str, checks=None) -> Job:
             ctrl._persist(job)
 
             async def runtime_modes():
-                return [await ctrl.agents[n].call("hardware_facts", timeout=5) for n in part.required_nodes()]
+                return [await ctrl.agents[n].call("hardware_facts", timeout=5) for n in nodes]
 
             facts = await _cancellable(ctrl, job, runtime_modes())
             modes = {f.get("runtime_mode") for f in facts}
@@ -193,7 +197,7 @@ async def check_alias(ctrl, alias: str, checks=None) -> Job:
                 raise RuntimeError("runtime mode could not be confirmed consistently; no inference checks were sent")
             dry_run = modes == {"dry-run"}
             job.payload["dry_run"] = dry_run
-            for node, fact in zip(part.required_nodes(), facts, strict=True):
+            for node, fact in zip(nodes, facts, strict=True):
                 ctrl.store.kv_set(f"hardware:{node}", fact)
             job.finish_step(step, "Simulated runtime; no inference will be sent." if dry_run else "Runtime confirmed.")
             # TwinSpark's own token for the in-process gateway: works whatever keys the apps have

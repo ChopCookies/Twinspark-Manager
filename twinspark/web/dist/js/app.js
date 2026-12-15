@@ -1316,6 +1316,12 @@ function integrationAliasHtml(alias) {
   const configured = Array.isArray(alias.configured_tools) ? alias.configured_tools.join(", ") || "Off" : alias.configured_tools ? "Enabled" : "Off";
   const context = typeof alias.context_length === "number" && Number.isFinite(alias.context_length) && alias.context_length > 0 ? num(alias.context_length) + " tokens" + (alias.context_source === "observed" ? " · observed" : alias.context_source === "recipe" ? " · recipe setting" : "") : "Auto — not measured";
   const latest = alias.latest_check;
+  if (alias.kit) return `<div class="card"><div class="card-head"><h2>TensorFold kit</h2>${tag(alias.status, alias.status === "serving" ? "good" : "muted")}</div>
+    <div class="kv"><b>Model name for clients</b><span class="mono">${esc(alias.alias)}</span><b>Kit</b><a href="#/cookbook/kits">${esc(alias.kit)}</a>
+    <b>Recipe commit</b><span class="mono">${esc(alias.recipe_commit?.slice(0,12) || "Manual checkout")}</span>
+    <b>Context length</b><span>${esc(context)}</span></div>
+    <p class="small muted">TensorFold handles tool parsing. Run a compatibility check for this launch. Evaluation imports require a saved profile revision.</p>
+    ${latest ? compatibilityChecksHtml(latest.checks, latest.dry_run) : ""}</div>`;
   return `<div class="card"><div class="card-head"><h2>Your recipe connection</h2>${tag(alias.status || "unknown", alias.status === "serving" ? "good" : "muted")}</div>
     <div class="kv"><b>Model name for clients</b><span class="mono">${esc(alias.alias)}</span><b>Profile</b><span><a href="#/profiles/${enc(alias.profile)}">${esc(alias.profile)}</a></span><b>Revision</b><span class="mono">${esc(alias.revision_id || "Not pinned")}</span><b>Runs on</b><span>${esc(alias.node ? `Node ${alias.node}` : alias.topology || "—")}</span><b>Context length</b><span>${esc(context)}</span><b>Tool calling</b><span>${esc(configured)}</span><b>Tool parser</b><span>${esc(alias.tool_parser || "Not configured")}</span></div>
     ${alias.ambiguous ? '<p class="small muted">Several profiles use this model name. Activate the intended profile or give the profiles distinct aliases before exporting its connection.</p>' : ""}
@@ -1407,7 +1413,7 @@ async function viewIntegrations() {
     $("#integration-recipe").innerHTML = integrationAliasHtml(primary) + (secondary && secondary !== primary ? integrationAliasHtml(secondary) : "") + (primary?.status !== "serving" ? '<p class="small muted">Connection files can be prepared now. Activate this recipe to run model compatibility checks.</p>' : "");
     $("#integration-check-button").disabled = pendingRequests > 0 || primary?.status !== "serving";
     $("#integration-export-button").disabled = pendingRequests > 0 || !values.alias || !values.client;
-    $("#evaluation-record-button").disabled = evaluationPending || !values.alias || !$("#evaluation-revision").value.trim() || !$("#evaluation-file").files?.length;
+    $("#evaluation-record-button").disabled = evaluationPending || !!primary?.kit || !values.alias || !$("#evaluation-revision").value.trim() || !$("#evaluation-file").files?.length;
     $("#integration-client-info").innerHTML = integrationClientHtml(clients.find(c => c.id === values.client));
   };
   const invalidate = () => { epoch++; exported = null; $("#integration-files").innerHTML = ""; $("#integration-error").classList.add("hidden"); display(); };

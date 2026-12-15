@@ -6,6 +6,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
+from . import kits as kit_ctl
+
 CLIENTS = [
     {"id": "opencode", "title": "OpenCode (stable)", "kind": "agent",
      "description": "Coding agent with optional separate planning and coding models.",
@@ -102,8 +104,23 @@ def alias_rows(ctrl) -> list[dict]:
                 else:
                     rows[alias] = row(profile, rev, part, alias)
     # Routes always describe the exact revision in service, including older saves.
+    external = kit_ctl.state(ctrl)
     for alias, route in ctrl.gateway.routes.items():
         if not route.revision_id or not route.backends:
+            continue
+        # Playground and app exports use this same list. Never borrow a saved profile's parser or
+        # context for a kit using the same alias, or reuse a check from a previous launch.
+        if (external and external.get("state") == "serving" and route.keyless
+                and route.revision_id == f"kit:{external['kit']}" and alias in external["aliases"]):
+            launch = f"{route.revision_id}@{external['since']}"
+            check = ctrl.store.kv_get(f"compatibility:{alias}")
+            rows[alias] = {
+                "alias": alias, "profile": external["kit"], "kit": external["kit"],
+                "revision_id": launch, "recipe_commit": external.get("revision"),
+                "topology": "tp2", "node": "A+B", "configured_tools": None, "tool_parser": None,
+                "context_length": route.max_model_len, "context_source": "kit",
+                "status": route.status, "latest_check": check if check and check.get("revision_id") == launch else None,
+            }
             continue
         found = False
         for profile in profiles:
