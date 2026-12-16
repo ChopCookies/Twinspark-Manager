@@ -14,8 +14,10 @@ The controller never runs a kit's scripts: ``tsm kit start`` runs them as the op
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
@@ -132,7 +134,8 @@ async def handover(ctrl: "Controller", name: str, aliases: Optional[list[str]] =
         ctrl.gateway.set_route(a, [], kit.served_name, revision_id=f"kit:{kit.name}", keyless=True)
         ctrl.gateway.mark_down(a, f"{kit.title} is starting", retry_after=30)
     ctrl._audit(actor, "kit.handover", f"kit/{kit.name}", {"aliases": use, "stopped": stopped, "memory": memory})
-    return {"external": rec, "stopped_twinspark_model": stopped, "memory": memory,
+    return {"external": rec, "receipt_since": rec["since"] if revision else None,
+            "stopped_twinspark_model": stopped, "memory": memory,
             "min_available_gib": kit.min_available_gib}
 
 
@@ -167,17 +170,29 @@ async def settle_memory(ctrl: "Controller", reclaim: bool = True) -> dict[str, d
 
 
 async def attach(ctrl: "Controller", name: str, actor: str = "user", *,
-                 since: Optional[float] = None) -> dict[str, Any]:
+                 since: Optional[float] = None, expected_ids: Optional[dict] = None) -> dict[str, Any]:
     rec = state(ctrl)
     if since is not None and (not rec or rec["since"] != since):
         raise KitStateError("the kit handover has changed")
     if not rec or rec["kit"] != name:
         raise KitStateError(f"the kit {name} was not handed the Sparks (tsm kit start {name} does that first)")
+    # The watchdog may have finished this exact handover before a delayed workstation.
+    # A conflict here makes that client tear down a successfully launched kit.
+    if since is not None and rec["state"] == "serving":
+        return {"external": rec}
     if rec["state"] != "starting":
         raise KitStateError(f"the kit {name} is not starting")
     kit = kits.get(name)
     healthy, served = await probe(rec["url"])
-    if state(ctrl) != rec:
+    # Check both ranks after the potentially slow model probe, then recheck the
+    # handover without yielding before publishing routes.
+    if expected_ids is not None and healthy and served == kit.served_name:
+        await _verify_launch(ctrl, rec, expected_ids)
+    current = state(ctrl)
+    if current != rec:
+        if (since is not None and current and current["kit"] == name and current["since"] == since
+                and current["state"] == "serving"):
+            return {"external": current}
         raise KitStateError(f"the kit {name} changed while checking its health")
     if not healthy:
         raise KitStateError(f"the kit's server does not answer on {rec['url']}/health")
@@ -239,9 +254,49 @@ async def stop_containers_of(agents: dict[str, Any], rec: dict[str, Any]) -> tup
     return stopped, problems
 
 
+async def _recover_start(ctrl: "Controller", rec: dict[str, Any]) -> None:
+    """The SSH launch can succeed even if the workstation never sends its final attach."""
+    kit = kits.get(rec["kit"])
+    if rec["revision"] != kit.revision or set(rec["containers"]) != {"A", "B"}:
+        return
+    path = Path.home() / "twinspark-kits" / "managed" / kit.name / "launched.json"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return
+        with path.open("rb") as f:
+            receipt = json.loads(f.read(4096))
+    except (OSError, ValueError):
+        return  # no successful launch yet, older client, or a different SSH account
+    if (not isinstance(receipt, dict) or receipt.get("since") != rec["since"]
+            or receipt.get("revision") != kit.revision or not isinstance(receipt.get("ids"), dict)):
+        return
+    try:
+        await attach(ctrl, kit.name, actor="watchdog", since=rec["since"], expected_ids=receipt["ids"])
+    except (AgentActionError, KitStateError) as exc:
+        log.info("Deferred automatic attach of %s: %s", kit.name, exc)
+
+
+async def _verify_launch(ctrl: "Controller", rec: dict[str, Any], expected_ids: dict) -> None:
+    """A model ID and reusable container names alone could identify a different launch."""
+    async def verify(node: str, rank: str) -> None:
+        agent = ctrl.agents.get(node)
+        ids = expected_ids.get(node)
+        if not agent or not isinstance(ids, dict) or rank not in ids:
+            raise KitStateError(f"missing launch identity for node {node}")
+        data = await agent.call("foreign_list", timeout=10)
+        running = {c.get("name"): c.get("id") for c in data["foreign"]}
+        if any(not cid or running.get(name) != cid for name, cid in ids.items()):
+            raise KitStateError(f"launch containers changed on node {node}")
+
+    await asyncio.gather(*(verify(n, rank) for n, rank in rec["containers"].items()))
+
+
 async def watch(ctrl: "Controller") -> Optional[str]:
-    """One health check of a serving kit: the routes go down while it does not answer."""
+    """Recover a missed managed attach or check the health of a serving kit."""
     rec = state(ctrl)
+    if rec and rec.get("state") == "starting" and rec.get("revision"):
+        await _recover_start(ctrl, rec)
+        return None
     if not rec or rec.get("state") != "serving":
         return None
     healthy, served = await probe(rec["url"])

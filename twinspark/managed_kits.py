@@ -1,6 +1,7 @@
 """Non-root steps on A for the workstation. No controller key, sudo or user-provided shell."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -15,6 +16,7 @@ from typing import IO, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from . import kits
+from .client.paths import atomic_write
 
 DEEPSEEK = "mia-deepseek-v4.1-flash-1214"
 SUPPORTED = {DEEPSEEK, "mia-deepseek-v4.1-flash-1017", "mia-qwen3.8-flash-next-tensorfold"}
@@ -63,6 +65,7 @@ class Step(BaseModel):
     action: Literal["prepare", "check", "launch"]
     revision: str
     settings: Settings
+    since: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class StepError(Exception):
@@ -142,7 +145,7 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
     prepare = step.action == "prepare"
     path = _source(kit, base, log, env, prepare)
     marker = base / "prepared.json"
-    identity = step.model_copy(update={"action": "prepare"}).model_dump_json()
+    identity = step.model_copy(update={"action": "prepare"}).model_dump_json(exclude={"since"})
     if not prepare and (not marker.is_file() or marker.read_text() != identity):
         raise StepError("Prepare this kit with these settings first")
     if prepare:
@@ -181,6 +184,25 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
         except StepError:
             _run([str(path / kit.stop)], path, log, env, "Clean up failed launch")
             raise
+        if step.since is not None:
+            # Only a successful pinned launch can leave a receipt. Keep the workstation's
+            # normal attach available even when Docker inspection or recording fails.
+            names = [kit.container]
+            if kit.vision_container and opts.vision:
+                names.append(kit.vision_container)
+            inspect = ["docker", "inspect", "--type", "container", "--format", "{{.Id}}"]
+            try:
+                local_ids = _run([*inspect, *names], path, log, env, "Record containers on A", capture=True)
+                remote_id = _run([*worker, shlex.join([*inspect, kit.container])], path, log, env,
+                                 "Record container on B", capture=True)
+                ids = {"A": dict(zip(names, local_ids.splitlines(), strict=True)), "B": {kit.container: remote_id}}
+                if not all(re.fullmatch("[0-9a-f]{64}", cid) for group in ids.values() for cid in group.values()):
+                    raise ValueError("invalid Docker ID")
+                short = {n: {name: cid[:12] for name, cid in group.items()} for n, group in ids.items()}
+                receipt = {"since": step.since, "revision": step.revision, "ids": short}
+                atomic_write(base / "launched.json", json.dumps(receipt).encode())
+            except (OSError, ValueError, StepError):
+                print("Could not record launch; workstation attach required", file=log)
 
 
 def run_step(kit: kits.Kit) -> None:

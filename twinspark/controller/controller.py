@@ -1188,7 +1188,7 @@ class Controller:
         rev = self.active_revision()
         if rev is None:
             from . import kits as kit_ctl
-            return await kit_ctl.watch(self)    # a kit serving instead (nothing to recover: it is not ours)
+            return await kit_ctl.watch(self)
         plan = self.serving_plan(rev)          # a half that is down (its switch failed) is not watched
         if not plan.containers:
             return None

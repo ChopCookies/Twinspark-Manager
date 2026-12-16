@@ -59,10 +59,23 @@ controller and agents never run the scripts. This is experimental; validate it o
    to release both ranks and the 1214 vision container. A failed launch does not restore a prior profile.
 
 Managed files are separate from manual installs: `~/twinspark-kits/managed/<kit>/` on A contains the
-checkout, settings marker and private `run.log`. No local shell overrides are accepted there. If SSH or
-the client is interrupted, check that log and the containers **before** releasing any stale reservation
-with Dashboard → Stop. Stop cannot cancel an in-progress SSH script. Never start another model while
-one is still launching. Failed container stops stay tracked; fix connectivity and retry Stop.
+checkout, settings marker and private `run.log`. No local shell overrides are accepted there.
+
+If the workstation disconnects after **Start**, the engine may finish loading without the client
+connecting it to the gateway. After the pinned launch script succeeds, the launcher records the
+handover, revision and Docker IDs in `launched.json` beside `run.log`. With the watchdog enabled,
+node A can then finish connecting the original aliases without a reload. It checks the receipt against
+both running ranks, any launched sidecar, the kit revision, server health and model ID. This requires
+updated workstation and node software and a controller that shares the SSH user's home directory.
+Without a matching receipt, the usual workstation attach is still required. Check `tsm kit status`
+and `tsm status`. In Hermes, open `/model` and select the gateway alias (for example `deepseek`), not
+the engine's full model ID. If the picker uses a saved catalog, add the alias to the existing TwinSpark
+provider alongside its other models. The alias is usable only while its kit is serving.
+
+This recovery does not apply to **Prepare** or manual launches. Check `run.log` and the containers
+**before** releasing any stale reservation with Dashboard → Stop. Stop cannot cancel an in-progress
+SSH script. Never start another model while one is still launching. Failed container stops stay
+tracked; fix connectivity and retry Stop.
 
 ### What changed for 1214
 

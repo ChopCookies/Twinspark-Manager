@@ -75,6 +75,15 @@ def yaml_document(exported, key):
     raise AssertionError(f"no exported YAML document has {key!r}")
 
 
+def test_hermes_picker_includes_the_gateway_alias_without_live_discovery(offline_controller):
+    add_profile(offline_controller, alias="deepseek", context=1048576)
+    document = yaml_document(export_client(offline_controller, "hermes", "deepseek", BASE), "model")
+    provider, = document["custom_providers"]
+    assert provider["model"] == document["model"]["default"] == "deepseek"
+    assert provider["base_url"] == BASE and provider["key_env"] == document["model"]["key_env"]
+    assert provider["models"] == {"deepseek": {"context_length": 1048576}}
+
+
 def test_catalog_lists_supported_clients_and_pinned_plans_without_contacting_nodes(offline_controller):
     ctrl = offline_controller
     profile = add_profile(ctrl)

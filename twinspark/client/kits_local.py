@@ -60,7 +60,7 @@ async def _step(session: ClientSession, conn: Connection, kit: kits.Kit, step: S
         raise OperationError("Connection changed; no further commands sent")
     result = await session.run(conn, ["sh", "-c", _COMMAND, "tsm-kit", kit.name], home=session.home,
                                timeout=86400 if step.action == "prepare" else 3600,
-                               input=step.model_dump_json().encode())
+                               input=step.model_dump_json(exclude_none=True).encode())
     if not result.ok:
         if result.rc == 127:
             raise OperationError("Install TwinSpark on node A first")
@@ -86,13 +86,14 @@ async def _execute(session: ClientSession, conn: Connection, kit: kits.Kit, req:
                 await _step(session, conn, kit, Step(action="prepare", revision=kit.revision, settings=req.settings))
             else:
                 job["phase"] = "Launching TensorFold on both Sparks"
-                await _step(session, conn, kit, Step(action="launch", revision=kit.revision, settings=req.settings))
+                await _step(session, conn, kit, Step(action="launch", revision=kit.revision, settings=req.settings,
+                                                     since=hand.get("receipt_since")))
                 job["phase"] = "Checking health and served model"
                 await _node(session, conn, f"/{kit.name}/attach?since={since}", json={})
                 release = False
-        except (SSHError, asyncio.CancelledError):
-            # Losing SSH does not prove a remote build or launch stopped. Do not silently free the
-            # pair for another model. The recorded reservation is recoverable from the dashboard.
+        except (SSHError, ConnectionError, asyncio.CancelledError):
+            # A lost attach response can mean a successful launch. Never tear down a
+            # potentially serving kit or release a build still running over SSH.
             release = False
             raise
         finally:

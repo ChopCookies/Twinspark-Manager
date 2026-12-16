@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import subprocess
 import sys
@@ -79,6 +80,10 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
         calls.append((argv, dict(env)))
         if argv[:2] == ["git", "rev-parse"]:
             return PIN
+        if label == "Record containers on A":
+            return "a" * 64 + "\n" + "c" * 64
+        if label == "Record container on B":
+            return "b" * 64
         if argv[0] == "ssh" and capture:
             return f"/home/spark/twinspark-kits/managed/{DEEPSEEK}"
         return ""
@@ -113,6 +118,11 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
     run("launch")
     assert calls[-1][0] == [str(path / KIT.start)] and calls[-1][1]["PREPARE"] == "0"
     assert len([c for c in calls if c[0][0] == "hf"]) == 1
+    managed_kits.execute(KIT, Step(action="launch", settings=settings_for_test, revision=PIN, since=123.0),
+                         tmp_path, log)
+    assert json.loads((base / "launched.json").read_text()) == {
+        "since": 123.0, "revision": PIN,
+        "ids": {"A": {KIT.container: "a" * 12, KIT.vision_container: "c" * 12}, "B": {KIT.container: "b" * 12}}}
     (path / ".env").write_text("HOST=0.0.0.0")
     with pytest.raises(StepError, match="Modified"):
         run("launch")
@@ -152,7 +162,60 @@ async def test_reservation_blocks_activation_and_never_adopts_another_jobs_conta
     assert c.active()["profile"] == "base"
 
 
-@pytest.mark.parametrize("failure", ["", "launch", "wrong-model", "preflight"])
+async def test_watchdog_finishes_a_managed_launch_if_the_workstation_disappears(docker_pair, monkeypatch, tmp_path):
+    c = docker_pair.controller
+    hand = await ctl.handover(c, DEEPSEEK, revision=PIN, context_length=OPTIONS.context)
+    since = hand["external"]["since"]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    base = tmp_path / "twinspark-kits" / "managed" / DEEPSEEK
+    base.mkdir(parents=True)
+    ids = {"A": {KIT.container: "a" * 12, KIT.vision_container: "c" * 12}, "B": {KIT.container: "b" * 12}}
+    for node, rt in docker_pair.runtimes.items():
+        rt.foreign = [{"name": name, "id": cid, "image": "tensorfold-dsv41", "command": "serve"}
+                      for name, cid in ids[node].items()]
+
+    async def probe(url):
+        if replace_rank:
+            docker_pair.runtimes["B"].foreign[0]["id"] = "e" * 12
+        return True, served
+
+    replace_rank = False
+    served = KIT.served_name
+    monkeypatch.setattr(ctl, "probe", probe)
+    receipt = base / "launched.json"
+    await c.watchdog_tick()  # no completion record yet
+    assert not c.gateway.routes["deepseek"].backends
+    for generation, pin, rank in [(0, PIN, "b"), (since, "wrong", "b"), (since, PIN, "d")]:
+        ids["B"][KIT.container] = rank * 12
+        receipt.write_text(json.dumps({"since": generation, "revision": pin, "ids": ids}))
+        await c.watchdog_tick()
+        assert not c.gateway.routes["deepseek"].backends
+    ids["B"][KIT.container] = "b" * 12
+    receipt.write_text(json.dumps({"since": since, "revision": PIN, "ids": ids}))
+    served = "another-model"
+    await c.watchdog_tick()
+    assert not c.gateway.routes["deepseek"].backends
+    served = KIT.served_name
+    replace_rank = True
+    await c.watchdog_tick()
+    assert not c.gateway.routes["deepseek"].backends
+    replace_rank = False
+    docker_pair.runtimes["B"].foreign[0]["id"] = "b" * 12
+    await c.watchdog_tick()
+    assert (ctl.state(c) or {}).get("state") == "serving"
+    for alias in ("default", "deepseek"):
+        route = c.gateway.routes[alias]
+        assert route.keyless and route.served_model == KIT.served_name and route.backends
+        assert route.max_model_len == OPTIONS.context
+    # A late workstation must not see a conflict and tear down the recovered kit.
+    attached = ctl.state(c)
+    assert (await ctl.attach(c, DEEPSEEK, since=since))["external"] == attached
+    with pytest.raises(ctl.KitStateError, match="changed"):
+        await ctl.attach(c, DEEPSEEK, since=0)
+
+
+@pytest.mark.parametrize("failure", ["", "launch", "wrong-model", "preflight", "lost-reply"])
 async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, monkeypatch, failure):
     cluster = docker_pair
     c = cluster.controller
@@ -178,6 +241,7 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
                 return RemoteResult(1, "", "preflight failed")
         if step.action == "launch":
             assert ctl.state(c)["state"] == "starting"
+            assert step.since == ctl.state(c)["since"]
             for rt in cluster.runtimes.values():
                 rt.foreign = [{"name": KIT.container, "image": "tensorfold-dsv41", "command": "serve"}]
             cluster.runtimes["A"].foreign.append({"name": KIT.vision_container, "image": "tensorfold-dsv41",
@@ -220,7 +284,21 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
 
             assert (await submit("prepare"))["state"] == "done"
             assert not ctl.state(c)
+            if failure == "lost-reply":
+                request_node = session.node_request
+
+                async def lose_reply(method, path, **kwargs):
+                    response = await request_node(method, path, **kwargs)
+                    if "/attach?" in path:
+                        raise ConnectionError("lost reply after successful attach")
+                    return response
+
+                monkeypatch.setattr(session, "node_request", lose_reply)
             job = await submit("start")
+            if failure == "lost-reply":
+                assert (ctl.state(c) or {}).get("state") == "serving"
+                assert c.gateway.routes["deepseek"].backends
+                return
             assert calls == (["prepare", "check"] if failure == "preflight" else ["prepare", "check", "launch"])
             if failure:
                 assert job["state"] == "failed" and not ctl.state(c)

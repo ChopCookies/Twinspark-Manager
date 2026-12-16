@@ -228,10 +228,15 @@ def export_client(ctrl, client_id: str, alias: str, base_url: str,
         files = [file("openclaw-twinspark.json", json.dumps(config, indent=2) + "\n", "json")]
         notes.append("Merge this fragment into OpenClaw's existing configuration.")
     elif client_id == "hermes":
-        config = {"model": {"provider": "custom", "default": alias, "base_url": url,
-                            "key_env": "TWINSPARK_API_KEY", "context_length": primary["context_length"]}}
+        endpoint = {"base_url": url, "key_env": "TWINSPARK_API_KEY"}
+        context = {"context_length": primary["context_length"]}
+        config = {"model": {"provider": "custom", "default": alias, **endpoint, **context},
+                  "custom_providers": [{"name": "TwinSpark", **endpoint, "api_mode": "chat_completions",
+                                        "model": alias, "models": {alias: dict(context)}}]}
         files = [file("hermes-twinspark.yaml", yaml.safe_dump(config, sort_keys=False), "yaml")]
-        notes.append("Merge the model section into your Hermes configuration.")
+        notes.append("For /model, add the custom provider or merge its models into your existing TwinSpark "
+                     "entry for this gateway. Keep other providers and aliases. Merge the model section only "
+                     "if you want to change the default.")
     else:
         revision = primary["revision_id"] or "unversioned"
         max_tokens = min(1024, primary["context_length"] // 4) \

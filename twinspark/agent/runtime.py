@@ -170,7 +170,7 @@ class DockerRuntime:
                 continue                         # ours: a model container, or the image probe before a switch
             if _looks_like_vllm(c.get("Image", ""), c.get("Command", "")) or \
                     self._runs_vllm(c.get("Names", "")):
-                found.append({"name": c.get("Names"), "image": c.get("Image"),
+                found.append({"name": c.get("Names"), "id": c.get("ID"), "image": c.get("Image"),
                               "status": c.get("Status"), "command": (c.get("Command") or "")[:200]})
         return found
 
