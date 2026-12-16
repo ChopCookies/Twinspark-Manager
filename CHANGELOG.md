@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **[TwinSpark Community](https://studio-tools.info/) now appears in Cookbook → Community** alongside
+  eugr and NVIDIA. Custom source lists still replace the defaults. An empty list also disables source
+  fetching on the workstation. Benchmark reporting stays opt-in.
+
 ### December recipes and TensorFold kits
 
 - **Three experimental cookbook recipes:** `nemotron-3.5-super-vl-nvfp4-tp2` follows eugr's new

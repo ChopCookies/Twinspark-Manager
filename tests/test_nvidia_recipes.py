@@ -228,11 +228,12 @@ command: |
     assert not any("speculative" in x for x in d.advanced.extra_vllm_args)
 
 
-@pytest.mark.parametrize("source_index, expected", [
-    (1, ["glm/g/dgx-spark-2gpu/linux/vllm/fp4-local", "qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4"]),
-    (2, ["qwen/q27b/dgx-spark/linux/vllm/128gb/nvfp4"]),
+@pytest.mark.parametrize("hardware, expected", [
+    ("dgx-spark-2gpu", ["glm/g/dgx-spark-2gpu/linux/vllm/fp4-local",
+                        "qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4"]),
+    ("dgx-spark", ["qwen/q27b/dgx-spark/linux/vllm/128gb/nvfp4"]),
 ])
-def test_a_pattern_source_lists_a_whole_repository_with_one_request(source_index, expected):
+def test_a_pattern_source_lists_a_whole_repository_with_one_request(hardware, expected):
     seen = []
     tree = [
         {"path": "models/qwen/q27b/dgx-spark-2gpu/linux/vllm/128gb/nvfp4/recipe.yaml", "type": "blob",
@@ -253,8 +254,7 @@ def test_a_pattern_source_lists_a_whole_repository_with_one_request(source_index
         assert request.url.params["recursive"] == "1"
         return httpx.Response(200, json={"sha": "f" * 40, "tree": tree, "truncated": False})
 
-    src = DEFAULT_RECIPE_SOURCES[source_index]
-    hardware = "dgx-spark-2gpu" if source_index == 1 else "dgx-spark"
+    src = next(src for src in DEFAULT_RECIPE_SOURCES if f"/{hardware}/" in src)
     assert parse_source(src)[2] == f"models/*/{hardware}/linux/vllm/*recipe.yaml"
     with httpx.Client(transport=httpx.MockTransport(serve)) as client:
         out = list_source(src, client, refresh=True)
@@ -283,8 +283,7 @@ def test_a_pattern_cannot_leave_the_repository(src):
 
 def test_nvidias_one_and_two_spark_recipes_are_default_sources():
     assert ControllerConfig.model_fields["recipe_sources"].default_factory() == list(DEFAULT_RECIPE_SOURCES)
-    assert DEFAULT_RECIPE_SOURCES[0] == "eugr/spark-vllm-docker:recipes"
-    assert DEFAULT_RECIPE_SOURCES[1:] == (
+    assert tuple(src for src in DEFAULT_RECIPE_SOURCES if src.startswith("NVIDIA/")) == (
         "NVIDIA/local-ai-inference-recipes:models/*/dgx-spark-2gpu/linux/vllm/*recipe.yaml",
         "NVIDIA/local-ai-inference-recipes:models/*/dgx-spark/linux/vllm/*recipe.yaml",
     )

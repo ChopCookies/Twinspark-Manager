@@ -83,8 +83,8 @@ def add_cookbook_routes(app: FastAPI, session: ClientSession, connected: Callabl
         recipes = list_recipes()
         for r in recipes:
             r["imported_as"] = sorted(n for n, src in existing.items() if src == r["name"])
-        return {"recipes": recipes, "sources": session.node_cfg.get("recipe_sources")
-                or list(DEFAULT_RECIPE_SOURCES), "where": "client", "catalog": cat.status(),
+        return {"recipes": recipes, "sources": session.node_cfg.get("recipe_sources", list(DEFAULT_RECIPE_SOURCES)),
+                "where": "client", "catalog": cat.status(),
                 "community": {"enabled": bool(_settings(session).get("community_url"))}}
 
     @app.get("/api/v1/cookbook/catalog")
@@ -131,7 +131,7 @@ def add_cookbook_routes(app: FastAPI, session: ClientSession, connected: Callabl
     @app.get("/api/v1/cookbook/community")
     async def community(source: Optional[str] = None, refresh: bool = False):
         """Recipes in configured GitHub folders and registries, fetched from this computer."""
-        sources = [source] if source else (session.node_cfg.get("recipe_sources") or list(DEFAULT_RECIPE_SOURCES))
+        sources = [source] if source else session.node_cfg.get("recipe_sources", list(DEFAULT_RECIPE_SOURCES))
         out: list[dict[str, Any]] = []
         for src in sources:
             try:
