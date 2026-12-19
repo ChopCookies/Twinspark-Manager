@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from ..schemas.enums import MemoryStrategy, Quantization, Topology, VerificationStatus
@@ -144,8 +144,7 @@ class QuantizationAdvisor:
             # Hub-derived specs only know the checkpoint size: turn it back into a parameter
             # count so every quantisation can be sized (otherwise all of them weigh 0 GiB).
             num_params = int(self.spec.weight_bytes / _BYTES_PER_PARAM[self.base_quant])
-        spec = ModelSpec(**{**self.spec.__dict__, "num_params": num_params,
-                            "weight_bytes": None})  # compare like-for-like
+        spec = replace(self.spec, num_params=num_params, weight_bytes=None)  # compare like-for-like
         for q in Quantization:
             budget = self.planner.estimate(spec=spec, quant=q, context_length=context_length,
                                            concurrency=concurrency, topology=self.topology)
