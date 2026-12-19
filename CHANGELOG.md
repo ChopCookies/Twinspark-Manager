@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### DeepSeek 1214 session caching
+
+- Managed launches now keep session reuse in RAM by default on both Sparks. The workstation's
+  **Start** dialog offers optional SSD session caching. Existing preparations still work, and changing
+  this option leaves the model weights and any previously saved sessions in place.
+
 ### December recipes and TensorFold kits
 
 - **Three experimental cookbook recipes:** `nemotron-3.5-super-vl-nvfp4-tp2` follows eugr's new

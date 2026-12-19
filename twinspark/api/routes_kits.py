@@ -9,11 +9,12 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from .. import kits
 from ..controller import kits as kit_ctl
 from ..controller.controller import BusyError, Controller
+from ..managed_kits import DEEPSEEK
 from .deps import controller_dep, require_auth
 
 router = APIRouter(prefix="/api/v1/kits", tags=["kits"], dependencies=[Depends(require_auth)])
@@ -26,6 +27,7 @@ class Handover(BaseModel):
     revision: Optional[str] = None
     preparing: bool = False
     context_length: Optional[int] = Field(default=None, ge=8192, le=1048576)
+    ssd_session_cache: Optional[StrictBool] = None
 
 
 class Detach(BaseModel):
@@ -40,16 +42,20 @@ def list_kits(ctrl: Controller = Depends(controller_dep)):
         catalog = [k.as_dict() for k in kits.load_all().values()]
     except kits.KitError as exc:
         raise HTTPException(500, f"the kit catalog is broken: {exc}") from exc
-    return {"kits": catalog, "external": kit_ctl.state(ctrl), "managed_protocol": 1}
+    return {"kits": catalog, "external": kit_ctl.state(ctrl), "managed_protocol": 1,
+            "ssd_session_cache_kits": [DEEPSEEK]}
 
 
 @router.post("/{name}/handover")
 async def handover(name: str, req: Handover, ctrl: Controller = Depends(controller_dep)):
     if req.confirm != name:
         raise HTTPException(422, f"confirm must be the kit's name ({name}): TwinSpark's model stops")
+    if req.ssd_session_cache is not None and (name != DEEPSEEK or not req.revision or req.preparing):
+        raise HTTPException(422, "SSD session caching applies only to managed DeepSeek 1214 launches")
     try:
         return await kit_ctl.handover(ctrl, name, req.aliases, req.port, revision=req.revision,
-                                      preparing=req.preparing, context_length=req.context_length)
+                                      preparing=req.preparing, context_length=req.context_length,
+                                      ssd_session_cache=req.ssd_session_cache)
     except (BusyError, kit_ctl.KitStateError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except kit_ctl.HandoverError as exc:

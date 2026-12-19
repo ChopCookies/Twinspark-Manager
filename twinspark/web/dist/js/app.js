@@ -244,7 +244,11 @@ async function confirmBox(title, text, { label = "Confirm", danger = false, type
 /** form modal: fields [{id,label,value,placeholder,help,type,options}] → values or null */
 async function formBox(title, fields, { label = "OK", intro = "", wide = false, validate = null } = {}) {
   const body = (intro ? `<div>${intro}</div>` : "") + fields.map(f => {
-    if (f.type === "check") return `<label class="check"><input type="checkbox" id="f-${f.id}" ${f.value ? "checked" : ""}/> ${esc(f.label)}</label>`;
+    if (f.type === "check") {
+      const help = f.help ? ` aria-describedby="help-${f.id}"` : "";
+      const box = `<label class="check"><input type="checkbox" id="f-${f.id}"${help} ${f.value ? "checked" : ""}/> ${esc(f.label)}</label>`;
+      return f.help ? `<div class="field">${box}<span class="help" id="help-${f.id}">${esc(f.help)}</span></div>` : box;
+    }
     if (f.type === "select") return `<label class="field"><span>${esc(f.label)}</span><select id="f-${f.id}">${f.options.map(o => `<option value="${esc(o[0])}" ${o[0] === f.value ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select>${f.help ? `<span class="help">${esc(f.help)}</span>` : ""}</label>`;
     if (f.type === "textarea") return `<label class="field"><span>${esc(f.label)}</span><textarea id="f-${f.id}" rows="${f.rows || 8}" placeholder="${esc(f.placeholder || "")}">${esc(f.value || "")}</textarea>${f.help ? `<span class="help">${esc(f.help)}</span>` : ""}</label>`;
     return `<label class="field"><span>${esc(f.label)}</span><input id="f-${f.id}" value="${esc(f.value ?? "")}" placeholder="${esc(f.placeholder || "")}" autocomplete="off"/>${f.help ? `<span class="help">${esc(f.help)}</span>` : ""}</label>`;
@@ -1693,7 +1697,8 @@ function kitCard(k, data, client) {
     <div class="row between">${tag("TP2", "info")} ${active ? tag(x.state, x.state === "serving" ? "good" : "warn") : tag("experimental", "warn")}</div>
     <h2>${esc(k.title)}</h2><p class="small mono">${esc(k.model)}</p>
     <div class="kv"><b>Engine</b><span>${esc(k.engine)}</span><b>Models</b><span>${esc(k.aliases.join(", "))}</span>
-    <b>Memory</b><span>${esc(k.min_available_gib || "Check")} GiB per Spark</span></div>
+    <b>Memory</b><span>${esc(k.min_available_gib || "Check")} GiB per Spark</span>
+    ${active && typeof x.ssd_session_cache === "boolean" ? `<b>Session cache</b><span>${x.ssd_session_cache ? "RAM and SSD" : "RAM only"}</span>` : ""}</div>
     <p class="small muted">${esc(k.requirements.find(r => /GiB free on A|free disk|Disk:/.test(r)) || "Check disk requirements before preparing.")}</p>
     <details><summary>Requirements &amp; source</summary><ul>${[...k.requirements, ...k.notes].map(r => `<li>${esc(r)}</li>`).join("")}</ul>
     ${source ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">Upstream recipe · ${esc(k.revision?.slice(0,8) || "main")}</a>` : ""} · ${esc(k.license)}</details>
@@ -1712,7 +1717,8 @@ async function viewKits(g, head) {
     ${job ? `<div role="status" class="callout ${job.state === "failed" ? "bad" : "info"}"><div>${running ? '<span class="spin"></span>' : ""} <b>${esc(job.kit)}</b> · ${esc(job.phase)} · ${esc(ago(job.since))}</div></div>` : ""}
     <div class="grid cols-2">${data.kits.map(k => kitCard(k, data, client)).join("")}</div></div>`)) return;
   onAct({
-    "kit-run": el => runKit(data.kits.find(k => k.name === el.dataset.name), client, el.dataset.step, g),
+    "kit-run": el => runKit(data.kits.find(k => k.name === el.dataset.name), client, el.dataset.step, g,
+                            data.ssd_session_cache_kits?.includes(el.dataset.name)),
     "kit-stop": async el => {
       const x = data.external;
       if (!await confirmBox("Stop kit?", `Release ${esc(x.title)} on both Sparks. This closes its gateway routes. It cannot cancel an in-progress SSH script.`, {danger:true, label:"Stop"})) return;
@@ -1729,7 +1735,7 @@ async function viewKits(g, head) {
   }, 3000);
 }
 
-async function runKit(k, client, action, g) {
+async function runKit(k, client, action, g, sessionCache = false) {
   const key = "tsm-kit:" + client.connection + ":" + k.name;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (_) {}
@@ -1746,9 +1752,13 @@ async function runKit(k, client, action, g) {
   if (k.vision_container) fields.push(
     {id:"pool_tokens",label:"Shared KV pool · tokens",value:saved.pool_tokens ?? 1572864},
     {id:"vision",label:"Vision and video on node A",type:"check",value:saved.vision ?? true});
+  if (sessionCache && !prep) fields.push({
+    id:"ssd_session_cache", label:"SSD session caching on both Sparks", type:"check", value:saved.ssd_session_cache === true,
+    help:"Off uses RAM only. Enable to reuse prompts after restarts. Allow about 64 GiB per Spark per configuration. Turning this off keeps existing files.",
+  });
   const intro = prep ? `Run third-party code with Docker access. This downloads model files and builds or pulls the engine on your Sparks.
     ${k.vision_container ? "Allow 600 GiB on A and 300 GiB on B plus images. The dedicated worker mirror is replaced on sync." : ""}
-    Review the requirements first.` : "Use the same settings you prepared. After preflight, this stops the current TwinSpark model on both nodes and starts the kit. If launch fails the previous model stays stopped.";
+    Review the requirements first.` : `Use the settings you prepared.${sessionCache ? " You can change SSD caching at each start." : ""} After preflight, this stops the current TwinSpark model on both nodes and starts the kit. If launch fails the previous model stays stopped.`;
   const result = await formBox(k.title, fields, {
     label:prep ? "Download & prepare" : "Switch & start", wide:true,
     intro:`<div class="callout warn"><div>${intro} Recipe: ${esc(k.revision.slice(0,8))}.</div></div>`,
@@ -1756,7 +1766,9 @@ async function runKit(k, client, action, g) {
       if (!current(g)) return false;
       for (const id of ["context","parallel","port","pool_tokens"]) if (id in values) values[id] = Number(values[id]);
       await POST("/api/v1/client/kits/" + enc(k.name), {action, confirm:k.name, connection:client.connection, revision:k.revision, settings:values});
-      try { localStorage.setItem(key, JSON.stringify(values)); } catch (_) {}
+      // Preparing again should preserve this browser's launch preference.
+      const prefs = sessionCache && prep ? {...values, ssd_session_cache:saved.ssd_session_cache === true} : values;
+      try { localStorage.setItem(key, JSON.stringify(prefs)); } catch (_) {}
       return true;
     },
   });

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -51,10 +52,52 @@ def test_pins_and_reserved_bindings(monkeypatch, tmp_path):
     {"worker": "-oProxyCommand=x"}, {"worker": "user@b;echo bad"}, {"worker": "b\n"},
     {"context": 1048577}, {"parallel": 0}, {"port": 18950}, {"port": True}, {"fabric_peer": "$(id)"},
     {"env": {"HOST": "0.0.0.0"}}, {"pool_tokens": 32768}, {"model_dir": "/tmp"}, {"drafts": "0"},
+    {"ssd_session_cache": "false"}, {"ssd_session_cache": 1}, {"ssd_session_cache": None},
 ])
 def test_no_freeform_commands_or_invalid_geometry(bad):
     with pytest.raises((ValidationError, ValueError)):
         Settings.model_validate({**OPTIONS.model_dump(), **bad}).check(KIT)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="node A runs Bash")
+def test_1214_both_ranks_keep_ram_and_only_mount_ssd_on_request(monkeypatch, tmp_path):
+    start = tmp_path / KIT.start
+    script = """#!/bin/bash
+set -eu
+dsv41_engine_env() {
+  ENGINE_ENV=(TF_DSV41_SESSIONS=1 TF_DSV41_SESSION_SLOTS=1 TF_DSV41_SESSION_RAM_MIB=256
+              TF_DSV41_SESSION_DISK=/sessions TF_DSV41_SESSION_DISK_GIB=64 TF_DSV41_SESSION_DISK_MIN=1024
+              TF_DSV41_SLOTS=2)
+}
+dsv41_engine_env ENGINE_ENV
+remote=(worker
+    -v /cache-b:/sessions
+    "${ENGINE_ENV[@]}")
+here=(head
+    -v "/cache-a:/sessions"
+    "${ENGINE_ENV[@]}")
+echo "$0"
+echo "${remote[@]}"
+echo "${here[@]}"
+"""
+    start.write_text(script)
+    start.chmod(0o700)
+    monkeypatch.setattr(managed_kits, "_DEEPSEEK_START_SHA256", hashlib.sha256(start.read_bytes()).hexdigest())
+    assert OPTIONS.ssd_session_cache is False
+    for enabled in (False, True):
+        opts = OPTIONS.model_copy(update={"ssd_session_cache": enabled})
+        command = managed_kits._launch_command(KIT, tmp_path, opts)
+        name, worker, head = subprocess.check_output(command, text=True).splitlines()
+        assert name == str(start) and start.read_text() == script
+        for line in (worker, head):
+            assert "TF_DSV41_SESSIONS=1" in line and "TF_DSV41_SESSION_SLOTS=1" in line
+            assert "TF_DSV41_SESSION_RAM_MIB=256" in line and "TF_DSV41_SLOTS=2" in line
+            assert (":/sessions" in line) == enabled
+            assert line.count("TF_DSV41_SESSION_DISK") == (3 if enabled else 0)
+    other = kits.get("mia-deepseek-v4.1-flash-1017")
+    assert managed_kits._launch_command(other, tmp_path, OPTIONS) == [str(tmp_path / other.start)]
+    with pytest.raises(ValueError, match="only configurable"):
+        OPTIONS.model_copy(update={"ssd_session_cache": True}).check(other)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="node A is Linux")
@@ -73,6 +116,9 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
     base = tmp_path / "twinspark-kits" / "managed" / DEEPSEEK
     path = base / PIN
     (path / ".git").mkdir(parents=True)
+    start = path / KIT.start
+    start.write_text("dsv41_engine_env ENGINE_ENV\n")
+    monkeypatch.setattr(managed_kits, "_DEEPSEEK_START_SHA256", hashlib.sha256(start.read_bytes()).hexdigest())
     calls = []
 
     def fake(argv, cwd, log, env, label, *, capture=False):
@@ -112,10 +158,19 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
     assert calls[-1][1]["WORKER_MODEL_DIR"] == f"{remote}/weights"
     assert calls[-1][1]["WORKER_ASSETS_DIR"] == f"{remote}/assets"
     assert calls[-1][1]["CACHE_ROOT"] == str(base / "cache")
+    marker = base / "prepared.json"
+    legacy = Step(action="prepare", revision=PIN, settings=settings_for_test).model_dump(exclude={"since"})
+    del legacy["settings"]["ssd_session_cache"]
+    assert json.loads(marker.read_text()) == legacy
+    marker.write_text(json.dumps(legacy, separators=(",", ":")))
     with pytest.raises(StepError, match="Prepare"):
         run("launch", Settings(worker="other"))
     run("check")
     run("launch")
+    assert calls[-1][0][:2] == ["/bin/bash", "-c"] and calls[-1][1]["PREPARE"] == "0"
+    opt_in = settings_for_test.model_copy(update={"ssd_session_cache": True})
+    run("check", opt_in)
+    run("launch", opt_in)
     assert calls[-1][0] == [str(path / KIT.start)] and calls[-1][1]["PREPARE"] == "0"
     assert len([c for c in calls if c[0][0] == "hf"]) == 1
     managed_kits.execute(KIT, Step(action="launch", settings=settings_for_test, revision=PIN, since=123.0),
@@ -123,6 +178,9 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
     assert json.loads((base / "launched.json").read_text()) == {
         "since": 123.0, "revision": PIN,
         "ids": {"A": {KIT.container: "a" * 12, KIT.vision_container: "c" * 12}, "B": {KIT.container: "b" * 12}}}
+    start.write_text("changed upstream")
+    with pytest.raises(StepError, match="launcher changed"):
+        run("check")
     (path / ".env").write_text("HOST=0.0.0.0")
     with pytest.raises(StepError, match="Modified"):
         run("launch")
@@ -215,8 +273,9 @@ async def test_watchdog_finishes_a_managed_launch_if_the_workstation_disappears(
         await ctl.attach(c, DEEPSEEK, since=0)
 
 
-@pytest.mark.parametrize("failure", ["", "launch", "wrong-model", "preflight", "lost-reply"])
-async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("failure,ssd", [("", False), ("", True), ("launch", False), ("wrong-model", False),
+                                        ("preflight", False), ("lost-reply", False)])
+async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, monkeypatch, failure, ssd):
     cluster = docker_pair
     c = cluster.controller
     calls = []
@@ -231,7 +290,9 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
         assert conn is host and argv[-1] == KIT.name
         assert "mgmt-key" not in repr((argv, kw))
         step = Step.model_validate_json(kw["input"])
-        assert step.settings == OPTIONS and step.revision == PIN
+        expected = ssd and step.action != "prepare"
+        assert step.settings == OPTIONS.model_copy(update={"ssd_session_cache": expected}) and step.revision == PIN
+        assert ("ssd_session_cache" in json.loads(kw["input"])["settings"]) == (step.action != "prepare")
         calls.append(step.action)
         if step.action == "prepare":
             assert ctl.state(c)["state"] == "preparing"
@@ -241,6 +302,7 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
                 return RemoteResult(1, "", "preflight failed")
         if step.action == "launch":
             assert ctl.state(c)["state"] == "starting"
+            assert ctl.state(c)["ssd_session_cache"] is ssd
             assert step.since == ctl.state(c)["since"]
             for rt in cluster.runtimes.values():
                 rt.foreign = [{"name": KIT.container, "image": "tensorfold-dsv41", "command": "serve"}]
@@ -266,8 +328,24 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
             assert (await ui.get(url)).status_code == 401
             ui.headers["x-api-key"] = "local"
             assert (await ui.get(url)).json()["worker"] == OPTIONS.worker
+            assert (await ui.get("/api/v1/kits")).json()["ssd_session_cache_kits"] == [DEEPSEEK]
             request = {"action": "prepare", "revision": PIN, "connection": host.id, "confirm": KIT.name,
                        "settings": OPTIONS.model_dump()}
+            # A matching recipe pin alone doesn't tell us whether node A can turn off SSD writes.
+            if not failure and not ssd:
+                request_node = session.node_request
+
+                async def old_catalog(method, path, **kwargs):
+                    response = await request_node(method, path, **kwargs)
+                    catalog = response.json()
+                    catalog.pop("ssd_session_cache_kits", None)
+                    return httpx.Response(200, json=catalog)
+
+                with monkeypatch.context() as legacy:
+                    legacy.setattr(session, "node_request", old_catalog)
+                    r = await ui.post(url + "/" + KIT.name, json={**request, "action": "start"})
+                    assert r.status_code == 409 and "Update TwinSpark on node A" in r.text
+                assert not calls and not ctl.state(c)
             for invalid in [{"confirm": "yes"}, {"connection": "another"}, {"revision": "0" * 40},
                             {"settings": {"worker": "somewhere", "fabric_peer": "10.0.0.2"}}, {"command": "x"}]:
                 r = await ui.post(url + "/" + KIT.name, json={**request, **invalid})
@@ -294,6 +372,10 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
                     return response
 
                 monkeypatch.setattr(session, "node_request", lose_reply)
+            if ssd:
+                request["settings"]["ssd_session_cache"] = True
+            else:
+                del request["settings"]["ssd_session_cache"]
             job = await submit("start")
             if failure == "lost-reply":
                 assert (ctl.state(c) or {}).get("state") == "serving"
@@ -306,6 +388,7 @@ async def test_workstation_to_controller_with_fake_ssh(docker_pair, tmp_path, mo
                 assert job["state"] == "done", job
                 assert ctl.state(c)["sidecars"] == {"A": KIT.vision_container}
                 await ctl.reattach(c)
+                assert ctl.state(c)["ssd_session_cache"] is ssd
                 route = c.gateway.routes["deepseek"]
                 assert route.keyless and route.served_model == KIT.served_name
                 assert route.max_model_len == OPTIONS.context
