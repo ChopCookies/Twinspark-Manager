@@ -76,7 +76,8 @@ def _aliases(kit: kits.Kit, aliases: Optional[list[str]]) -> list[str]:
 
 async def handover(ctrl: "Controller", name: str, aliases: Optional[list[str]] = None,
                    port: Optional[int] = None, actor: str = "user", *, revision: Optional[str] = None,
-                   preparing: bool = False, context_length: Optional[int] = None) -> dict[str, Any]:
+                   preparing: bool = False, context_length: Optional[int] = None,
+                   ssd_session_cache: Optional[bool] = None) -> dict[str, Any]:
     from .controller import BusyError
     kit = kits.get(name)
     if revision is not None and (not kit.revision or revision != kit.revision):
@@ -129,6 +130,8 @@ async def handover(ctrl: "Controller", name: str, aliases: Optional[list[str]] =
         rec["sidecars"] = {"A": kit.vision_container}
     if revision:
         rec.update(revision=revision, context_length=context_length)
+        if ssd_session_cache is not None:
+            rec["ssd_session_cache"] = ssd_session_cache
     ctrl.store.kv_set(kits.STATE_KEY, rec)
     for a in use:
         ctrl.gateway.set_route(a, [], kit.served_name, revision_id=f"kit:{kit.name}", keyless=True)

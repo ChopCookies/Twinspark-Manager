@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from .. import kits
-from ..managed_kits import SUPPORTED, Settings, Step
+from ..managed_kits import DEEPSEEK, SUPPORTED, Settings, Step
 from .connections import Connection
 from .discovery import _FIND_TSM
 from .session import ClientSession
@@ -58,9 +58,14 @@ async def _node(session: ClientSession, conn: Connection, path: str, **kw: Any) 
 async def _step(session: ClientSession, conn: Connection, kit: kits.Kit, step: Step) -> None:
     if session.current is not conn:
         raise OperationError("Connection changed; no further commands sent")
+    # Keep unrelated kits and preparation compatible with older SSH helpers. For
+    # 1214 preflight send even False so a legacy helper cannot silently use SSD.
+    cache_option = kit.name == DEEPSEEK and step.action != "prepare"
+    payload = step.model_dump_json(exclude_none=True, exclude=None if cache_option else {
+        "settings": {"ssd_session_cache"}})
     result = await session.run(conn, ["sh", "-c", _COMMAND, "tsm-kit", kit.name], home=session.home,
                                timeout=86400 if step.action == "prepare" else 3600,
-                               input=step.model_dump_json(exclude_none=True).encode())
+                               input=payload.encode())
     if not result.ok:
         if result.rc == 127:
             raise OperationError("Install TwinSpark on node A first")
@@ -77,6 +82,7 @@ async def _execute(session: ClientSession, conn: Connection, kit: kits.Kit, req:
         hand = await _node(session, conn, f"/{kit.name}/handover", json={
             "confirm": kit.name, "revision": kit.revision, "preparing": preparing,
             "port": req.settings.port, "context_length": req.settings.context,
+            **({"ssd_session_cache": req.settings.ssd_session_cache} if kit.name == DEEPSEEK and not preparing else {}),
         })
         since = hand["external"]["since"]
         release = True
@@ -151,6 +157,8 @@ def add_kit_routes(app: FastAPI, session: ClientSession, connected: Callable[[],
         if (catalog.get("managed_protocol") != 1 or req.revision != kit.revision or not any(
                 k["name"] == name and k.get("revision") == kit.revision for k in catalog["kits"])):
             raise HTTPException(409, "Update the workstation and node A to the same kit revision")
+        if name == DEEPSEEK and req.action == "start" and name not in catalog.get("ssd_session_cache_kits", []):
+            raise HTTPException(409, "Update TwinSpark on node A before starting DeepSeek with session cache controls")
         if catalog.get("external") or session.current is not conn or (task and not task.done()):
             raise HTTPException(409, "Stop the current kit or wait for the pending operation first")
         job = {"connection": conn.id, "kit": name, "phase": "Queued", "state": "running", "since": time.time()}

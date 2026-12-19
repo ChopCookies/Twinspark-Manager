@@ -805,6 +805,49 @@ test("a serving kit's own container is not flagged as a foreign engine on its no
   assert.match(c.run(`nodeCard('A', ${other}, {}, ${kit})`), /foreign vLLM/);         // something else runs too
 });
 
+test("the SSD session checkbox defaults off and persists per kit and connection across preparation", async () => {
+  const c = client();
+  c.run(`
+    var localStorage = sessionStorage, sent = [], dialog, selected;
+    var k = {name:"mia-deepseek-v4.1-flash-1214", title:"1214", revision:"abc", port:8888, vision_container:"vision"};
+    var ws = {connection:"home", worker:"spark@10.0.0.2", fabric_peer:"10.0.0.2"};
+    route = () => {};
+    api = async (method,path,body) => { sent.push(body); return {}; };
+    modal = async options => {
+      dialog = options.body;
+      const root = {querySelector: id => {
+        const tag = dialog.split('id="' + id.slice(1) + '"')[1].split('>')[0];
+        const checked = id === "#f-ssd_session_cache" && selected !== undefined ? selected : tag.includes("checked");
+        return {checked, value: (tag.match(/value="([^"]*)"/) || [,""])[1]};
+      }};
+      return {value: await options.actions[1].validate(root)};
+    };
+  `);
+  const launch = () => c.run("runKit(k, ws, 'start', S.gen, true)");
+  await launch();
+  assert.match(c.context.dialog, /SSD session caching on both Sparks/);
+  assert.match(c.context.dialog, /aria-describedby="help-ssd_session_cache"/);
+  assert.match(c.context.dialog, /64 GiB per Spark/);
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, false);
+  c.context.selected = true;
+  await launch();
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, true);
+  await c.run("runKit(k, ws, 'prepare', S.gen, true)");
+  assert.doesNotMatch(c.context.dialog, /f-ssd_session_cache/);
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, undefined);
+  c.context.selected = undefined;
+  await launch();
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, true);
+  await c.run("runKit(k, {...ws,connection:'other'}, 'start', S.gen, true)");
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, false);
+  await c.run("runKit({...k,name:'other'}, ws, 'start', S.gen)");
+  assert.doesNotMatch(c.context.dialog, /f-ssd_session_cache/);
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, undefined);
+  c.context.selected = false;
+  await launch();
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, false);
+});
+
 test("the workstation offers managed kits only with matching SSH and controller pins", () => {
   const c = client();
   c.run(`var kit = {name:"mia-1214", title:"<1214>", revision:"abc", model:"exl3", engine:"TensorFold",
@@ -819,6 +862,10 @@ test("the workstation offers managed kits only with matching SSH and controller 
   }
   assert.doesNotMatch(c.run("kitCard(kit,{},ws)"), /data-step=/);
   assert.match(c.run("kitCard(kit,{...pair,external:{kit:kit.name,state:'serving'}},ws)"), /kit-stop/);
+  for (const [enabled, mode] of [[false, "RAM only"], [true, "RAM and SSD"]]) {
+    const active = c.run(`kitCard(kit,{...pair,external:{kit:kit.name,state:'serving',ssd_session_cache:${enabled}}},ws)`);
+    assert.ok(active.includes(mode));
+  }
   assert.doesNotMatch(c.run("nodeCard('A',{foreign_inference:[{name:'vision'}]}, {}, {sidecars:{A:'vision'}})"), /foreign vLLM/);
   assert.match(c.run("clientStates({states:{client_connected:true},node:{model:{ready:true,kit:'mia-1214'}}})[2][2]"), /mia-1214 serving/);
   const connection = c.run("integrationAliasHtml({alias:'deepseek',kit:'mia-1214',status:'serving',context_length:1048576})");

@@ -5,8 +5,7 @@ launcher, and their authors update them almost every day. [Mia's AI Lab](https:/
 runs DeepSeek V4.1 Flash, Qwen3.8 Flash Next, GLM 5.3 Flash and Inkling 2 Small on TensorFold, a separate
 engine written in Zig.
 
-A **kit** runs such a set-up exactly as its author publishes it. TwinSpark steps aside and keeps your
-endpoint:
+A **kit** uses the author's engine and launch scripts. TwinSpark keeps your existing endpoint.
 
 1. `sudo tsm kit start <kit>` stops TwinSpark's model on both Sparks and waits until their memory is free.
 2. It runs the kit's own `start.sh` on node A, as you.
@@ -49,7 +48,8 @@ controller and agents never run the scripts. This is experimental; validate it o
    optional vision. Confirm the download. Settings are remembered in this browser by connection and kit.
 3. Keep the workstation client connected until the operation finishes. Preparation reserves the idle
    pair. **Start** checks the same settings, checkout, Docker, worker and port before handing over.
-   To change settings, prepare again. The upstream tools reuse cached files. For later switches from a
+   Changes to preparation settings require another **Prepare**. You can change 1214 session caching
+   at each start. The upstream tools reuse cached files. For later switches from a
    regular profile, Start stops that profile after the checks. Stop any other kit first.
 4. The dashboard shows the kit. Use the usual **OpenAI** gateway and keys, including in Playground.
    Managed launches verify the model ID before serving and advertise the configured context.
@@ -93,6 +93,25 @@ Engram shards, packs them and builds GPU assets. On B, both `weights/` and `asse
 `~/twinspark-kits/managed/mia-deepseek-v4.1-flash-1214/` are synchronized with deletion:
 do not store other files there. In contrast, [1017](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/c7f2b85100f0a7b099c92a4e21825e30d93c9c51)
 uses mcg weights and NFS. Both versions now live in the same repository; never pull main for 1017.
+
+### DeepSeek 1214 session caching
+
+Open **Cookbook → TensorFold kits → DeepSeek V4.1 Flash 1214 → Start** in the SSH-connected
+workstation client. **SSD session caching on both Sparks** starts unchecked. The browser remembers
+your choice for that connection and kit. To change it while serving, stop the kit and start it again.
+Existing preparations work with either choice. The active kit card shows the selected mode.
+
+- **RAM only** keeps prompt reuse enabled for live sessions. After eviction or restart, the engine
+  may have to process a long prompt again. The launcher omits the disk session variables and
+  `/sessions` mounts for both ranks.
+- **RAM and SSD** uses the upstream session store. Allow about 64 GiB per Spark per configuration.
+  Separate configurations can retain separate files. The budget limits retained data, and repeated
+  writes can exceed it. Turning the option off leaves existing snapshots on disk.
+
+This setting only controls TensorFold session snapshots. Model weights, prepared caches and Hermes
+history are independent. Update the workstation client and node A together. TwinSpark checks the
+pinned launch script before switching and applies RAM-only mode in memory so the checkout stays
+clean. Manual CLI checkouts and other kits retain their own settings.
 
 ### CLI: manual checkout on A
 

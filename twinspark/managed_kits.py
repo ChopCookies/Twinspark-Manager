@@ -1,6 +1,7 @@
 """Non-root steps on A for the workstation. No controller key, sudo or user-provided shell."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from .client.paths import atomic_write
 
 DEEPSEEK = "mia-deepseek-v4.1-flash-1214"
 SUPPORTED = {DEEPSEEK, "mia-deepseek-v4.1-flash-1017", "mia-qwen3.8-flash-next-tensorfold"}
+_DEEPSEEK_START_SHA256 = "04cada3dd346f0a208d0b6c71c6cc30157eb07236450e699d093930c35b29239"
 
 
 class Settings(BaseModel):
@@ -35,6 +37,7 @@ class Settings(BaseModel):
     drafts: bool = True
     vision: bool = True
     pool_tokens: int = Field(default=1572864, ge=32768, le=1572864)
+    ssd_session_cache: bool = False
 
     @field_validator("fabric_peer")
     @classmethod
@@ -44,6 +47,8 @@ class Settings(BaseModel):
     def check(self, kit: kits.Kit) -> None:
         if kit.name not in SUPPORTED or not kit.revision:
             raise ValueError("this kit has no managed launcher")
+        if self.ssd_session_cache and kit.name != DEEPSEEK:
+            raise ValueError("SSD session caching is only configurable for DeepSeek 1214")
         if kit.name == DEEPSEEK:
             if self.pool_tokens < self.context:
                 raise ValueError("the shared pool must cover at least one context window")
@@ -130,6 +135,32 @@ print(root)
 """
 
 
+def _launch_command(kit: kits.Kit, path: Path, settings: Settings) -> list[str]:
+    """Keep live session reuse on both ranks without giving TensorFold a disk tier."""
+    start = path / kit.start
+    if kit.name != DEEPSEEK or settings.ssd_session_cache:
+        return [str(start)]
+
+    # 67f7fe4 hardcodes /sessions in the shared environment and both Docker commands.
+    # A smaller disk budget merely evicts files after writing. Adapt only this reviewed
+    # script in memory, leaving the managed checkout and the preparation pin intact.
+    raw = start.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != _DEEPSEEK_START_SHA256:
+        raise StepError("DeepSeek launcher changed. Review RAM-only session support before switching models.")
+    script = "".join(line for line in raw.decode().splitlines(keepends=True) if ":/sessions" not in line)
+    setup = "dsv41_engine_env ENGINE_ENV"
+    script = script.replace(setup, setup + """
+for key in "${!ENGINE_ENV[@]}"; do
+  case "${ENGINE_ENV[$key]}" in
+    TF_DSV41_SESSION_DISK=*|TF_DSV41_SESSION_DISK_*=*) unset 'ENGINE_ENV[key]' ;;
+  esac
+done
+unset key
+""", 1)
+    # start.sh resolves its recipe directory from $0. No user values enter the script.
+    return ["/bin/bash", "-c", script, str(start)]
+
+
 def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
     opts = step.settings
     opts.check(kit)
@@ -145,7 +176,9 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
     prepare = step.action == "prepare"
     path = _source(kit, base, log, env, prepare)
     marker = base / "prepared.json"
-    identity = step.model_copy(update={"action": "prepare"}).model_dump_json(exclude={"since"})
+    # Launch-only choices must also match prepared.json files written before the toggle existed.
+    identity = step.model_copy(update={"action": "prepare"}).model_dump_json(
+        exclude={"since": True, "settings": {"ssd_session_cache"}})
     if not prepare and (not marker.is_file() or marker.read_text() != identity):
         raise StepError("Prepare this kit with these settings first")
     if prepare:
@@ -173,6 +206,8 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
         _run([str(path / kit.prepare)], path, log, env, "Build image and prepare both nodes")
         marker.write_text(identity)
         return
+    # Validate the reviewed launcher during preflight, before a handover stops the active model.
+    command = _launch_command(kit, path, opts)
     with socket.socket() as sock:
         try:
             sock.bind(("127.0.0.1", opts.port))
@@ -180,7 +215,10 @@ def execute(kit: kits.Kit, step: Step, home: Path, log: IO) -> None:
             raise StepError("The engine port on A is already in use") from exc
     if step.action == "launch":
         try:
-            _run([str(path / kit.start)], path, log, env, "Start both ranks")
+            if kit.name == DEEPSEEK:
+                mode = "RAM and SSD" if opts.ssd_session_cache else "RAM only"
+                print(f"Session cache on both Sparks: {mode}", file=log, flush=True)
+            _run(command, path, log, env, "Start both ranks")
         except StepError:
             _run([str(path / kit.stop)], path, log, env, "Clean up failed launch")
             raise
