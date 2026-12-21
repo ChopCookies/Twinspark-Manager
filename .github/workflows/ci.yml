@@ -144,6 +144,13 @@ jobs:
         run: sudo -u tsmci /opt/twinspark/venv/bin/python -I -c "import twinspark.cli, twinspark.serve"
       - name: Remove disposable managed data through the installed helper
         run: |
+          # Hosted runners allow writes under /opt. Match the root-controlled install required
+          # by privileged workers for this test only, then restore the runner's directory mode.
+          owner=$(stat -c '%u:%g' /opt)
+          mode=$(stat -c '%a' /opt)
+          trap 'sudo chown "$owner" /opt && sudo chmod "$mode" /opt' EXIT
+          sudo chown root:root /opt
+          sudo chmod go-w /opt
           sudo /opt/twinspark/venv/bin/python -I - <<'PY'
           import os, pwd
           from pathlib import Path
