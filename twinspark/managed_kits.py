@@ -77,6 +77,30 @@ class StepError(Exception):
     pass
 
 
+def prepared_settings(kit: kits.Kit) -> dict | None:
+    """Offer the SSH user's saved preparation when the controller shares that home.
+
+    The SSH preflight still checks the exact marker, checkout and both nodes.
+    Never derive an SSH destination or SSD opt-in from a file on the server.
+    """
+    path = Path.home() / "twinspark-kits" / "managed" / kit.name / "prepared.json"
+    try:
+        if kit.name not in SUPPORTED or not path.is_file() or path.resolve() != path:
+            return None
+        with path.open("rb") as stream:
+            raw = stream.read(8193)
+        if len(raw) > 8192:
+            return None
+        step = Step.model_validate_json(raw)
+        step.settings.check(kit)
+        if step.action != "prepare" or step.revision != kit.revision:
+            return None
+        return step.settings.model_dump(include={"parallel", "pool_tokens", "context", "vision",
+                                                 "port", "drafts", "thinking"})
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 def _run(argv: list[str], cwd: Path, log: IO, env: dict[str, str], label: str, *, capture: bool = False) -> str:
     """The build and downloads can be very verbose; don't send them or credentials to the browser."""
     print(f"\n--- {label} ---", file=log, flush=True)

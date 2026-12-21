@@ -34,7 +34,7 @@ from ..schemas.config import AgentConfig
 from ..schemas.enums import HeadlessMode
 from ..security import SecretsVault
 from ..weights import execute_delete, hf_repo_dir, plan_delete, scan_cache, snapshot_complete
-from . import linktest, mods, sysinfo, transfers
+from . import kit_files, linktest, mods, sysinfo, transfers
 from .privd import PrivClient, PrivdUnavailable
 from .runtime import DockerRuntime, DryRunRuntime, RuntimeError_, port_in_use
 from .tasks import TaskRegistry
@@ -114,6 +114,7 @@ class AgentActions:
             "weights_present": self.weights_present,
             "weights_inventory": self.weights_inventory,
             "weights_delete": self.weights_delete,
+            "kit_files_delete": self.kit_files_delete,
             "download": self.download,
             "verify": self.verify,
             "sync": self.sync,
@@ -553,7 +554,32 @@ class AgentActions:
         inv["in_use"] = in_use
         inv["node_id"] = self.config.node.node_id
         inv["downloads"] = self.tasks.running("download")
+        if not self.dry_run:
+            inv["kit_files"] = kit_files.inventory(Path.home().resolve(), self.config.node.node_id)
         return inv
+
+    def kit_files_delete(self, params: dict) -> dict:
+        node = self.config.node.node_id
+        if self.dry_run or params.get("kit") != kit_files.KIT or params.get("node") != node:
+            raise ActionError("Managed DeepSeek cleanup requires the matching live Spark")
+        preview = params.get("preview")
+        scope, stamp = params.get("scope"), params.get("stamp")
+        if (set(params) - {"kit", "node", "scope", "preview", "stamp"} or type(preview) is not bool
+                or scope not in ("all", "sessions") or (not preview and not isinstance(stamp, str))):
+            raise ActionError("Invalid kit removal request")
+        if not self.privd.available():
+            raise ActionError("Start twinspark-privd on both Sparks before removing managed kit files")
+        try:
+            row = kit_files.plan(Path.home().resolve(), node, scope)
+        except (ValueError, subprocess.SubprocessError) as exc:
+            raise ActionError("Could not check running containers. Check Docker and retry.") from exc
+        if preview:
+            return row
+        if stamp != row["stamp"]:
+            raise ActionError("Kit files changed. Preview the removal again.")
+        if not row["managed"]:
+            return {"freed_bytes": 0}
+        return self.privd.call("kit_files_clear", {"node": node, "scope": scope, "stamp": stamp})
 
     def weights_delete(self, params: dict) -> dict:
         repo = str(params.get("repo", ""))

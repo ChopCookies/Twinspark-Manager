@@ -142,6 +142,33 @@ jobs:
           done
       - name: the service user can import the program
         run: sudo -u tsmci /opt/twinspark/venv/bin/python -I -c "import twinspark.cli, twinspark.serve"
+      - name: Remove disposable managed data through the installed helper
+        run: |
+          sudo /opt/twinspark/venv/bin/python -I - <<'PY'
+          import os, pwd
+          from pathlib import Path
+          from twinspark.agent import kit_files as k
+          from twinspark.agent.privd import PrivClient
+          user = pwd.getpwnam("tsmci")
+          home = Path(user.pw_dir)
+          base = home / k.BASE
+          assert home.stat().st_uid == user.pw_uid and not base.exists()
+          base.mkdir(mode=0o700, parents=True)
+          os.chown(base, user.pw_uid, user.pw_gid)
+          marker = base / ".twinspark-mirror"
+          marker.touch()
+          os.chown(marker, user.pw_uid, user.pw_gid)
+          for folder in (base / "weights", base / "assets", home / k.WORKER / f"prepared-{k.MODEL}" / "rank1"):
+              folder.mkdir(parents=True)
+              (folder / "test.bin").write_bytes(b"synthetic data")
+          keep = home / k.WORKER / "unrelated"
+          keep.write_text("keep")
+          plan = k.plan(home, "B", "all")
+          assert plan["size_bytes"] > 0
+          result = PrivClient().call("kit_files_clear", {"node":"B", "scope":"all", "stamp":plan["stamp"]})
+          assert result["freed_bytes"] == plan["size_bytes"]
+          assert not k.inventory(home, "B") and keep.read_text() == "keep" and marker.is_file()
+          PY
       - name: the API and the gateway answer (the gateway read its keys from its read-only vault)
         run: |
           curl -fsS http://127.0.0.1:8443/api/v1/health
