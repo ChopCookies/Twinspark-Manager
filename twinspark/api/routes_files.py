@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..controller import files
 from ..controller.controller import Controller
 from ..controller.files import DependencyError, FilesError
 from ..schemas.job import Job
@@ -79,6 +80,25 @@ async def delete_files(req: DeleteRequest, ctrl: Controller = Depends(controller
             req.repo, req.revision, nodes, force=req.force, preview=req.preview))
     except DependencyError as e:
         raise HTTPException(409, {"message": str(e), "dependents": e.dependents})
+    except FilesError as e:
+        raise HTTPException(409, str(e))
+
+
+class KitDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kit: str
+    scope: Literal["all", "sessions"]
+    preview: bool = True
+    confirm: str = ""
+    stamps: dict[str, str] = Field(default_factory=dict)
+
+
+@router.post("/models/files/kits/delete")
+async def delete_kit_files(req: KitDeleteRequest, ctrl: Controller = Depends(controller_dep)):
+    if not req.preview and (req.confirm != req.kit or set(req.stamps) != {"A", "B"}):
+        raise HTTPException(422, "Preview both Sparks and confirm the exact kit name")
+    try:
+        return await files.delete_kit(ctrl, req.kit, req.scope, preview=req.preview, stamps=req.stamps)
     except FilesError as e:
         raise HTTPException(409, str(e))
 

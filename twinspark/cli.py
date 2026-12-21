@@ -773,6 +773,15 @@ def cmd_models(args, api: Api):
                 rows.append([m["repo"], r["revision"][:10], _gib(r["size_bytes"]), *cells,
                              ",".join(r["refs"]), use])
         _table(rows, ["MODEL", "REVISION", "SIZE", *[f"NODE {n}" for n in nodes], "REFS", "USED BY"])
+        if inv.get("kit_files"):
+            print("Mia's AI Lab · TensorFold files outside the Hub")
+            for kit in inv["kit_files"]:
+                print(f"  {kit['name']}  {_gib(kit['size_bytes'])} total  {kit['blocked']}")
+                for n, info in kit["nodes"].items():
+                    if info.get("error"):
+                        print(f"    {n}  {info['error']}")
+                    for part in info.get("groups", []):
+                        print(f"    {n}  {_gib(part['size_bytes'])}  {part['label']}  {part['path']}")
         print("✓ complete · +v checksums verified by TwinSpark · ext = external cache (downloaded outside "
               "TwinSpark): complete files are reused, never downloaded again")
         for n in nodes:

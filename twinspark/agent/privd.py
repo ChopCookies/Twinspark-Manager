@@ -6,6 +6,7 @@ every operation has fixed argv, validated parameters, and a timeout.
 
 Operations
 ----------
+* ``kit_files_clear`` — remove previewed DeepSeek 1214 data in fixed managed directories
 * ``status``          — boot target, display-manager state, swappiness (read-only)
 * ``drop_caches``     — ``sync`` + ``echo 3 > /proc/sys/vm/drop_caches``
 * ``boot_target``     — ``systemctl set-default multi-user.target|graphical.target``
@@ -34,7 +35,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..remote.privops import REMOTE_PRIV_OPS
-from . import maintenance, selfupdate
+from . import kit_files, maintenance, selfupdate
 
 log = logging.getLogger("twinspark.privd")
 
@@ -107,6 +108,7 @@ def op_swappiness(params: dict[str, Any]) -> dict[str, Any]:
 
 # Allowlist of privileged ops — the ONLY things privd will ever do.
 PRIV_OPS: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "kit_files_clear": kit_files.privileged,
     "maintenance_probe": maintenance.probe,
     "maintenance_start": maintenance.start,
     "maintenance_status": maintenance.status,

@@ -88,7 +88,7 @@ async def _execute(session: ClientSession, conn: Connection, kit: kits.Kit, req:
         release = True
         try:
             if preparing:
-                job["phase"] = "Downloading weights, building the image and preparing both Sparks"
+                job["phase"] = "Preparing both Sparks · checks existing weights and builds GPU assets as needed"
                 await _step(session, conn, kit, Step(action="prepare", revision=kit.revision, settings=req.settings))
             else:
                 job["phase"] = "Launching TensorFold on both Sparks"

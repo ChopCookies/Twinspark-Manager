@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### TensorFold storage and restart
+
+- **Model files** and `tsm models ls` show Mia's AI Lab data outside the Hub by Spark and folder.
+  For managed DeepSeek 1214, preview and remove both copies of the model or just the saved sessions.
+  Removal requires both nodes, checks running containers, and leaves manual installations alone.
+- **Start** uses the saved preparation on node A when available, including stream count and shared
+  pool size. The preparation message now accounts for reuse of existing weights.
+
 ### DeepSeek 1214 session caching
 
 - Managed launches now keep session reuse in RAM by default on both Sparks. The workstation's

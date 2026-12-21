@@ -6,8 +6,11 @@ import asyncio
 import secrets
 from typing import TYPE_CHECKING, Any, Optional
 
+from .. import kits
+from ..agent.kit_files import KIT, PIN
 from ..schemas.enums import JobState
 from ..schemas.job import Job
+from . import kits as kit_ctl
 from .agent_client import AgentActionError
 from .staging import StageError, WeightsStager
 
@@ -94,7 +97,70 @@ async def inventory(ctrl: "Controller") -> dict[str, Any]:
                  "error": inv.get("error")}
              for n, inv in per_node.items() if isinstance(inv, dict)}
     return {"models": out_models, "nodes": disks, "missing_for_profiles": missing,
+            "kit_files": _kit_inventory(ctrl, per_node),
             "staging": [f"{r}@{s[:8]}" for (r, s) in ctrl._staging]}
+
+
+def _kit_inventory(ctrl: "Controller", per_node: dict) -> list[dict]:
+    rows = []
+    current = kit_ctl.state(ctrl) or {}
+    for kit in kits.load_all().values():
+        nodes = {n: inv["kit_files"][kit.name] for n, inv in per_node.items()
+                 if kit.name in inv.get("kit_files", {})}
+        if not nodes:
+            continue
+        active = current.get("kit") == kit.name
+        blocked = ""
+        if kit.name != KIT or kit.revision != PIN:
+            blocked = "Read-only · outside managed DeepSeek 1214 storage"
+        elif active:
+            blocked = "Stop the kit before removing files"
+        elif set(per_node) != {"A", "B"} or any("kit_files" not in inv for inv in per_node.values()):
+            blocked = "Connect and update both Spark agents to enable removal"
+        elif any(not row.get("managed") for row in nodes.values()):
+            blocked = "Read-only · check the kit markers and folders on both nodes"
+        elif current.get("state") in {"starting", "preparing"}:
+            blocked = "Wait for the kit operation to finish"
+        rows.append({"kit": kit.name, "name": kit.served_name, "model": kit.model, "nodes": nodes,
+                     "size_bytes": sum(x.get("size_bytes", 0) for x in nodes.values()),
+                     "active": active, "blocked": blocked})
+    return rows
+
+
+async def delete_kit(ctrl: "Controller", name: str, scope: str, *, preview: bool, stamps: dict) -> dict:
+    """Always preflight the pair before touching either node. Invalidate A before clearing B."""
+    if name != KIT or kits.get(name).revision != PIN or scope not in ("all", "sessions"):
+        raise FilesError("Only managed DeepSeek 1214 storage can be removed")
+    if set(ctrl.agents) != {"A", "B"} or ctrl.busy() or ctrl.selfupdate.blocking() or ctrl._staging:
+        raise FilesError("Both Sparks must be connected and free of pending operations")
+    async with ctrl._lock:
+        current = kit_ctl.state(ctrl) or {}
+        if current.get("kit") == name or current.get("state") in {"starting", "preparing"}:
+            raise FilesError("Stop the kit or wait for its operation to finish before removing files")
+        plans = {}
+        for node in ("A", "B"):
+            try:
+                plans[node] = await ctrl.agents[node].call("kit_files_delete", kit=name, node=node, scope=scope,
+                                                           preview=True, timeout=60)
+            except AgentActionError as exc:
+                raise FilesError(f"Node {node} could not check kit storage: {exc.detail}") from exc
+        latest = {n: plan["stamp"] for n, plan in plans.items()}
+        if preview:
+            return {"preview": True, "results": plans, "stamps": latest}
+        if latest != stamps:
+            raise FilesError("Kit files changed. Preview the removal again.")
+        results = {}
+        for node in ("A", "B"):
+            try:
+                results[node] = await ctrl.agents[node].call("kit_files_delete", kit=name, node=node, scope=scope,
+                                                             preview=False, stamp=latest[node], timeout=160)
+            except AgentActionError as exc:
+                results[node] = {"error": exc.detail}
+                if node == "A":
+                    results["B"] = {"error": "Skipped after node A failed"}
+                break
+        ctrl._audit("user", "kit.files.delete", f"kit/{name}", {"scope": scope, "results": results})
+        return {"preview": False, "results": results}
 
 
 async def delete_model(ctrl: "Controller", repo: str, revision: Optional[str], nodes: list[str],

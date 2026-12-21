@@ -107,6 +107,8 @@ See the [workstation client guide](docs/client.md) for connection and key storag
 separate **1017** checkpoint, or Qwen3.8 Flash Next. These use pinned launchers, not vLLM flags.
 Managed 1214 launches reuse prompts in RAM by default. Choose **SSD session caching on both Sparks**
 in the **Start** dialog to retain sessions across restarts.
+**Model files → Mia’s AI Lab** shows disk usage per Spark. After stopping managed 1214 you can
+[remove its model files or clear only its SSD sessions](docs/kits.md#tensorfold-storage).
 The [kit guide](docs/kits.md) covers storage, trust, prerequisites and switching back.
 
 Without the client it works as before: `ssh -L 8443:localhost:8443 you@node-a`, browse to

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, StrictBool
 from .. import kits
 from ..controller import kits as kit_ctl
 from ..controller.controller import BusyError, Controller
-from ..managed_kits import DEEPSEEK
+from ..managed_kits import DEEPSEEK, prepared_settings
 from .deps import controller_dep, require_auth
 
 router = APIRouter(prefix="/api/v1/kits", tags=["kits"], dependencies=[Depends(require_auth)])
@@ -39,7 +39,7 @@ class Detach(BaseModel):
 @router.get("")
 def list_kits(ctrl: Controller = Depends(controller_dep)):
     try:
-        catalog = [k.as_dict() for k in kits.load_all().values()]
+        catalog = [{**k.as_dict(), "prepared_settings": prepared_settings(k)} for k in kits.load_all().values()]
     except kits.KitError as exc:
         raise HTTPException(500, f"the kit catalog is broken: {exc}") from exc
     return {"kits": catalog, "external": kit_ctl.state(ctrl), "managed_protocol": 1,

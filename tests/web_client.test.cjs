@@ -840,6 +840,11 @@ test("the SSD session checkbox defaults off and persists per kit and connection 
   assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, true);
   await c.run("runKit(k, {...ws,connection:'other'}, 'start', S.gen, true)");
   assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, false);
+  await c.run("runKit({...k, prepared_settings:{parallel:2,pool_tokens:1048576,ssd_session_cache:true,worker:'bad'}}, {...ws,connection:'other'}, 'start', S.gen, true)");
+  assert.equal(c.context.sent.at(-1).settings.parallel, 2);
+  assert.equal(c.context.sent.at(-1).settings.pool_tokens, 1048576);
+  assert.equal(c.context.sent.at(-1).settings.worker, "spark@10.0.0.2");
+  assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, false);
   await c.run("runKit({...k,name:'other'}, ws, 'start', S.gen)");
   assert.doesNotMatch(c.context.dialog, /f-ssd_session_cache/);
   assert.equal(c.context.sent.at(-1).settings.ssd_session_cache, undefined);
@@ -871,4 +876,41 @@ test("the workstation offers managed kits only with matching SSH and controller 
   const connection = c.run("integrationAliasHtml({alias:'deepseek',kit:'mia-1214',status:'serving',context_length:1048576})");
   assert.match(connection, /#\/cookbook\/kits/);
   assert.doesNotMatch(connection, /#\/profiles\//);
+});
+
+test("Model files separates Mia's files from Hub snapshots and protects active and manual data", () => {
+  const c = client();
+  c.context.kit = {kit:"mia-1214", name:"DeepSeek", model:"Mia-AiLab/test", size_bytes:3 * 2 ** 30,
+    nodes:{A:{managed:true, size_bytes:2 ** 30, groups:[{label:"Weights", path:"~/<folder>", size_bytes:2 ** 30}]},
+           B:{managed:true, size_bytes:2 ** 31, groups:[{label:"SSD sessions", path:"~/.cache/test", size_bytes:2 ** 31}]}}};
+  assert.equal(c.run("kitFilesHtml(undefined, ['A'])"), "");
+  const html = c.run("kitFilesHtml([kit], ['A','B'])");
+  assert.match(html, /3\.0 GiB total/);
+  assert.match(html, /Node A.*1\.0 GiB/);
+  assert.match(html, /Node B.*2\.0 GiB/);
+  assert.match(html, /Clear SSD sessions/);
+  assert.match(html, /Remove model/);
+  assert.match(html, /&lt;folder&gt;/);
+  assert.doesNotMatch(html, /<folder>|data-act="stage"|data-act="delete"/);
+  const blocked = c.run("kitFilesHtml([{...kit, blocked:'Stop first', active:true}], ['A','B'])");
+  assert.equal((blocked.match(/disabled/g) || []).length, 2);
+  assert.match(blocked, /Stop first/);
+  assert.doesNotMatch(c.run("kitFilesHtml([{...kit, blocked:'Read-only', nodes:{A:{...kit.nodes.A, managed:false}}}], ['A'])"), /kit-remove/);
+});
+
+test("kit removal uses the paired preview, asks for confirmation and ignores stale pages", async () => {
+  const c = client();
+  c.run("S.gen=3; var calls=[], yes=false, options; toast=()=>{}; confirmBox=async (t,b,o)=>{options=o;return yes};" +
+    "api=async (method,path,req)=>{calls.push({path,req});return {results:{A:{groups:[]}, B:{groups:[]}},stamps:{A:'123',B:'456'}}}");
+  await c.run("removeKitFiles('deepseek','all',3)");
+  assert.equal(c.run("calls.length"), 1);
+  assert.equal(c.run("options.typed"), "DELETE");
+  await c.run("yes=true; removeKitFiles('deepseek','sessions',3)");
+  assert.equal(c.run("calls.length"), 3);
+  assert.equal(c.run("calls[2].path"), "/api/v1/models/files/kits/delete");
+  assert.deepEqual(JSON.parse(c.run("JSON.stringify(calls[2].req)")), {
+    kit:"deepseek", scope:"sessions", preview:false, confirm:"deepseek", stamps:{A:"123", B:"456"}});
+  await c.run("removeKitFiles('deepseek','all',2)");
+  assert.equal(c.run("calls.length"), 4);
+  assert.equal(c.run("calls[3].req.preview"), true);
 });

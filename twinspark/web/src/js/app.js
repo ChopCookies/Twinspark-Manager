@@ -1740,6 +1740,11 @@ async function runKit(k, client, action, g, sessionCache = false) {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (_) {}
   const prep = action === "prepare";
+  if (!prep && k.prepared_settings) {
+    // Local browser preferences may come from an older preparation or another client.
+    saved = {...k.prepared_settings, worker:saved.worker, fabric_peer:saved.fabric_peer,
+             ssd_session_cache:saved.ssd_session_cache};
+  }
   const fields = [
     {id:"worker",label:"SSH login on B",value:saved.worker || client.worker,help:"Use B’s configured QSFP or agent address. A must already trust B’s SSH key."},
     {id:"fabric_peer",label:"B · ConnectX-7 IPv4",value:saved.fabric_peer || client.fabric_peer},
@@ -1758,7 +1763,7 @@ async function runKit(k, client, action, g, sessionCache = false) {
   });
   const intro = prep ? `Run third-party code with Docker access. This downloads model files and builds or pulls the engine on your Sparks.
     ${k.vision_container ? "Allow 600 GiB on A and 300 GiB on B plus images. The dedicated worker mirror is replaced on sync." : ""}
-    Review the requirements first.` : `Use the settings you prepared.${sessionCache ? " You can change SSD caching at each start." : ""} After preflight, this stops the current TwinSpark model on both nodes and starts the kit. If launch fails the previous model stays stopped.`;
+    Review the requirements first.` : `${k.prepared_settings ? "Loaded the prepared settings from node A." : "Use the settings you prepared."}${sessionCache ? " You can change SSD caching at each start." : ""} After preflight, this stops the current TwinSpark model on both nodes and starts the kit. If launch fails the previous model stays stopped.`;
   const result = await formBox(k.title, fields, {
     label:prep ? "Download & prepare" : "Switch & start", wide:true,
     intro:`<div class="callout warn"><div>${intro} Recipe: ${esc(k.revision.slice(0,8))}.</div></div>`,
@@ -2039,12 +2044,58 @@ function cacheCell(x) {
     : "external cache — reused as is, no new download";
   return `${state}<div class="sub" title="${x.managed ? "" : "Downloaded outside TwinSpark (for example by huggingface-cli or another launcher). Complete files at the pinned revision are used without downloading again; TwinSpark has no checksum record for them."}">${esc(who)}</div>`;
 }
+function kitFilesHtml(rows, nodes) {
+  if (!rows?.length) return "";
+  return `<section class="card"><div class="card-head"><h2>Mia’s AI Lab · TensorFold</h2>
+    <span class="muted small">Model data outside the Hugging Face cache</span></div>
+    ${rows.map(k => {
+      const sessions = Object.values(k.nodes).some(x => x.groups?.some(p => p.label === "SSD sessions" && p.size_bytes));
+      const button = (scope, label) => `<button class="btn sm ${scope === "all" ? "danger" : ""}" data-act="kit-remove" data-kit="${esc(k.kit)}" data-scope="${scope}" ${k.blocked ? "disabled" : ""}>${label}…</button>`;
+      return `<div class="kit-storage">
+        <div class="row between"><strong>${esc(k.name)} ${k.active ? tag("in use", "good") : ""}</strong><b>${bytes(k.size_bytes)} total</b></div>
+        <div class="mono muted small">${esc(k.model)}</div>
+        <div class="grid cols-2">${nodes.map(n => {
+          const info = k.nodes[n];
+          if (!info || info.error) return `<div class="small muted">Node ${esc(n)} · ${esc(info?.error || "No data reported")}</div>`;
+          return `<details><summary>Node ${esc(n)} · <b>${bytes(info.size_bytes)}</b> · Show folders</summary>
+            ${kitGroupList(info.groups)}</details>`;
+        }).join("")}</div>
+        <div class="row between"><span class="muted small">${esc(k.blocked || "Removal applies to both Sparks.")}</span>
+          ${Object.values(k.nodes).some(x => x.managed) ? `<div class="row">${sessions ? button("sessions", "Clear SSD sessions") : ""}${button("all", "Remove model")}</div>` : ""}
+        </div></div>`;
+    }).join("")}</section>`;
+}
+
+function kitGroupList(groups) {
+  return groups.map(p => `<div class="kit-part"><div class="row between"><span>${esc(p.label)}</span>
+    <b>${bytes(p.size_bytes)}</b></div><div class="mono small muted">${esc(p.path)}</div></div>`).join("");
+}
+
+async function removeKitFiles(kit, scope, g) {
+  const url = "/api/v1/models/files/kits/delete";
+  const prev = await POST(url, {kit, scope, preview:true});
+  if (!current(g)) return;
+  const sessions = scope === "sessions";
+  const label = sessions ? "Clear SSD sessions" : "Remove model";
+  const warning = sessions ? "This clears saved prompts. Weights and prepared files stay in place." :
+    "This deletes both copies of the weights, prepared data, Engram, GPU assets and saved sessions. You’ll need to download and prepare the model again. The recipe, logs, Docker images and Hugging Face cache stay in place.";
+  const parts = Object.entries(prev.results).map(([n, row]) =>
+    `<details><summary>Node ${esc(n)} · about ${bytes(row.size_bytes)} to free</summary>${kitGroupList(row.groups)}</details>`).join("");
+  if (!await confirmBox(`${label} on both Sparks?`, `<p class="mono">${esc(kit)}</p>${parts}<p>${warning}</p>`,
+      {label, danger:true, typed:sessions ? null : "DELETE"}) || !current(g)) return;
+  const res = await POST(url, {kit, scope, preview:false, confirm:kit, stamps:prev.stamps});
+  const failed = Object.values(res.results).some(r => r.error);
+  const summary = Object.entries(res.results).map(([n, r]) => `Node ${n} · ${r.error || bytes(r.freed_bytes) + " removed"}`);
+  if (failed) await modal({title:"Removal incomplete", body:summary.map(x => `<p>${esc(x)}</p>`).join("")});
+  else toast(summary.join(" · "), "good");
+}
+
 async function viewFiles() {
   const g = S.gen;
   const draw = async () => {
     const inv = await GET("/api/v1/models/files");
     const nodes = Object.keys(inv.nodes).sort();
-    let h = `<div class="view"><div class="view-head"><div><h1>Model files</h1><p>Hugging Face cache on both Sparks. Staging downloads once and copies to the other node over QSFP.</p></div>
+    let h = `<div class="view"><div class="view-head"><div><h1>Model files</h1><p>Hugging Face snapshots and TensorFold data on both Sparks.</p></div>
       <div class="row"><button class="btn primary" data-act="stage-new">Stage a model…</button></div></div><div class="grid cols-2">`;
     for (const n of nodes) {
       const d = inv.nodes[n];
@@ -2055,11 +2106,12 @@ async function viewFiles() {
         ${(d.downloads || []).map(t => `<div class="small" style="margin-top:8px">${dot("warn", true)} ${esc(t.detail || t.task_id)}</div>`).join("")}</div>`;
     }
     h += `</div>`;
+    h += kitFilesHtml(inv.kit_files, nodes);
     if ((inv.missing_for_profiles || []).length) {
       h += `<div class="card"><h2>Needed by profiles, not on disk</h2><div class="list">${inv.missing_for_profiles.map(x => `<div class="item"><div class="l"><div class="t mono">${esc(x.repo)}@${esc(sha(x.revision, 12))}</div><div class="d">${x.profiles.map(esc).join(", ")}</div></div>
         <div class="actions"><button class="btn sm primary" data-act="stage" data-ref="${esc(x.repo + "@" + x.revision)}">Stage to both</button></div></div>`).join("")}</div></div>`;
     }
-    h += `<div class="card"><div class="card-head"><h2>Cached models</h2>${inv.staging.length ? tag("staging " + inv.staging.join(", "), "warn") : ""}</div>`;
+    h += `<div class="card"><div class="card-head"><h2>Hugging Face snapshots</h2>${inv.staging.length ? tag("staging " + inv.staging.join(", "), "warn") : ""}</div>`;
     if (!inv.models.length) h += empty("Cache is empty", "Stage a model or activate a profile — weights are fetched automatically.");
     else {
       h += `<div class="table-wrap"><table><thead><tr><th>Model / revision</th><th class="num">Size</th>${nodes.map(n => `<th>Node ${esc(n)}</th>`).join("")}<th>Used by</th><th></th></tr></thead><tbody>`;
@@ -2094,9 +2146,13 @@ async function viewFiles() {
       toast("staging started"); go("#/jobs/" + enc(j.job_id));
     },
     delete: async (el) => deleteFlow(el.dataset.repo, el.dataset.rev).then(() => draw()),
+    "kit-remove": async el => {
+      try { await removeKitFiles(el.dataset.kit, el.dataset.scope, g); }
+      finally { if (current(g)) await draw(); }
+    },
   });
   await draw();
-  every(() => { if (!document.querySelector(".modal-back")) draw().catch(() => { }); }, 15000);
+  every(() => { if (!document.querySelector(".modal-back, .kit-storage details[open], .kit-storage [data-pending]")) draw().catch(() => { }); }, 15000);
 }
 async function deleteFlow(repo, rev) {
   const prev = await POST("/api/v1/models/files/delete", { repo, revision: rev, preview: true });

@@ -15,7 +15,7 @@ ALLOWED_AGENT_ACTIONS = {
     "hardware_facts", "memory_telemetry", "preflight", "image_ensure", "image_inspect", "image_probe",
     "container_start", "containers_stop_owned", "container_state", "container_logs", "container_evidence",
     "containers_list", "health_probe", "foreign_list", "foreign_stop",
-    "weights_present", "weights_inventory", "weights_delete", "download", "verify", "sync",
+    "weights_present", "weights_inventory", "weights_delete", "kit_files_delete", "download", "verify", "sync",
     "ssh_check", "ssh_host_keys", "task_status", "task_cancel", "tasks_list",
     "link_test", "rdma_facts", "reclaim_memory", "headless_status", "headless_apply",
     "mods_list", "mods_status", "mods_install", "mods_remove",
