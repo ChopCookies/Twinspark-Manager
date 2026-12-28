@@ -17,7 +17,7 @@ The client does not replace the node services. Install those once on a new clust
 is already running on the Sparks, just install and connect the client. Closing the client ends its
 SSH forwards, but deployments and jobs on the Sparks keep running.
 
-> **Status: alpha (0.8.2).** The control path is covered by automated tests (about 1,600). Real Docker
+> **Status: alpha (0.9.0).** The control path is covered by automated tests (about 1,750). Real Docker
 > activation, chat, streaming and shutdown passed on two DGX Sparks with a 135M model (single node
 > and two-node PP2) on 2026-09-28, at the code of that day — see the
 > [validation note](docs/notes/small-model-validation-2026-09-28.md). Large models, other topologies
@@ -204,6 +204,9 @@ tsm setup --root /tmp/stage --yes --no-start           # build a complete instal
   brings new and corrected recipes without an update (hash-checked, never changes your profiles), opt-in
   **community results** (success rate, median tok/s, the settings people changed), and a **playground** with
   time to first token and tok/s. [docs/cookbook.md](docs/cookbook.md) · [performance lab](docs/perf-lab.md)
+- **Pictures and video (experimental):** recipes for Z-Image Turbo, FLUX.2 klein, LTX-2.5 and Wan 2.2 on one Spark,
+  a small studio in the playground, and OpenAI-style image and video endpoints under the same keys.
+  [docs/diffusion.md](docs/diffusion.md)
 - **Engines:** vLLM and **SGLang**, with an image check before a switch that refuses an image that cannot
   serve the profile. [docs/engines.md](docs/engines.md)
 - **Kits:** set-ups that run with their author's own scripts, such as Mia's AI Lab's TensorFold kits for DeepSeek

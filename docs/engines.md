@@ -4,11 +4,14 @@ A profile names two different things:
 
 - the **image family** (`runtime_adapter`: eugr, NGC, Hydra, …): where the container image comes from and
   which recipes it was written for;
-- the **engine** (`engine`: `vllm` or `sglang`): the program inside the container that serves the model.
+- the **engine** (`engine`: `vllm`, `sglang` or `vllm-omni`): the program inside the container that serves the model.
 
 Until 0.7 every container ran `vllm serve`. The engine is now a field of the profile (Quick settings →
 *Engine*, or `"engine": "sglang"` in the full draft), and the launch planner turns the same settings into
 that engine's flags.
+
+A third engine, `vllm-omni`, serves models that make pictures or video. It has no context, KV cache or tokens, so
+little of this page's first part applies to it: see [Pictures and video](diffusion.md). The image check does.
 
 ## What an engine provides
 

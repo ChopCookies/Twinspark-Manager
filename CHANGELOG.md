@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — not released yet — pictures and video
+
+### Models that make pictures and video (experimental)
+
+- **Four Cookbook recipes** for one Spark each: `z-image-turbo` and `flux2-klein-4b` make and edit pictures,
+  `ltx-2.5-distilled` makes video with sound, `wan2.2-ti2v-5b` silent 720p video. Each has a mode that puts a copy on
+  both Sparks. They are pinned, staged and switched to like every profile. None has run on a DGX Spark yet: vLLM-Omni
+  0.34 itself was run on a CPU with tiny random models (FLUX.2 klein, Wan), the other two commands were checked with its
+  parser.
+- **A third engine, `vllm-omni`** (the official `vllm/vllm-omni` image). A profile says what the model makes
+  (`"media": "image"` or `"video"`). It is started from the pinned snapshot's folder, because vLLM-Omni does not
+  recognise an offline model pinned by commit when it is named by its repository.
+- **Staging knows diffusion repositories**: the parts in their folders, at the pinned commit, without second copies of
+  the same weights. Pinning refuses a diffusion model in a language model's profile and the other way round, before
+  anything is downloaded.
+- **The gateway answers `/v1/images/generations`, `/v1/images/edits` and `/v1/videos`** (a job: ask for its state,
+  fetch the clip, cancel it) under the aliases `image` and `video`, with the same keys. Chat sent to a picture model, or
+  the other way round, gets an error that says what the model does. The integrations offer language models only.
+- **A switch does not cut a clip.** Clips are made after their request was answered, so the switch asks the engine for
+  them and treats them like running requests.
+- **The playground becomes a small studio** for these models: prompt, size, length, a start picture, results to look at
+  and download, and a picture can be carried over as the start of a clip.
+- Not in this version: a queue that hands the Sparks from a language model to a picture or video model and back.
+- [Pictures and video](docs/diffusion.md)
 
 ### TensorFold storage and restart
 

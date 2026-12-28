@@ -160,7 +160,8 @@ class Maintenance:
             model = plan.route_models.get(alias, plan.served_model_name)
             c.gateway.set_route(alias, backends, model, revision.revision_id,
                                 max_model_len=(observed.get("models") or {}).get(model, {}).get(
-                                    "max_model_len", observed.get("max_model_len")), nodes=node_of)
+                                    "max_model_len", observed.get("max_model_len")), nodes=node_of,
+                                media=plan.route_media.get(alias))
         return True
 
     async def tick(self, state):

@@ -27,6 +27,51 @@ _ROOT_FILES = {"config.json", "generation_config.json", "model.safetensors.index
                "video_preprocessor_config.json", "params.json"}
 
 
+# A diffusion model in the Diffusers layout has no root checkpoint: ``model_index.json`` names its parts, and each
+# part (transformer, text encoder, VAE, …) is a folder with its own config and weights.
+DIFFUSERS_INDEX = "model_index.json"
+_PART_FILES = (".safetensors", ".json", ".model", ".tiktoken", ".txt", ".jinja")
+
+
+def is_diffusers(names: Iterable[str]) -> bool:
+    names = set(names)
+    return DIFFUSERS_INDEX in names and "config.json" not in names
+
+
+def _described(files: Iterable[str]) -> bool:
+    """The file that says what the model is came along: config.json, or model_index.json of a diffusion model."""
+    files = set(files)
+    return "config.json" in files or DIFFUSERS_INDEX in files
+
+
+def _diffusers_file(name: str, include: list[str]) -> bool:
+    """The parts of a Diffusers repository. Root weights are left out: they are the same model again in
+    another format. ``include`` narrows it to what one pipeline of the repository loads."""
+    p = PurePosixPath(name)
+    if p.is_absolute() or ".." in p.parts or name in {".", ".."}:
+        return False
+    if name == DIFFUSERS_INDEX:
+        return True
+    if include:
+        return any(fnmatch.fnmatch(name, pat) for pat in include)
+    return len(p.parts) == 2 and name.endswith(_PART_FILES)
+
+
+def spare_shards(files: Iterable[str], indexes: dict[str, dict]) -> set[str]:
+    """Weight files of a part that its own index does not name. Some repositories keep the same weights twice,
+    split differently; only the indexed set is loaded. ``indexes`` is ``{index file: its JSON}``."""
+    files, spare = set(files), set()
+    for index, doc in indexes.items():
+        used = doc.get("weight_map") if isinstance(doc, dict) else None
+        folder = index.rpartition("/")[0]
+        if not isinstance(used, dict) or not used or not folder:
+            continue
+        keep = {f"{folder}/{n}" for n in used.values()}
+        if keep <= files:                               # an index that names missing files decides nothing
+            spare |= {f for f in files if f.startswith(folder + "/") and f.endswith(".safetensors")} - keep
+    return spare
+
+
 def inference_file(name: str, include: Iterable[str] = ()) -> bool:
     """Root checkpoint/tokenizer files, excluding alternate exports and training data.
 
@@ -47,14 +92,17 @@ def inference_file(name: str, include: Iterable[str] = ()) -> bool:
 def select_files(siblings, include: Iterable[str] = ()) -> dict[str, int]:
     include = list(include)
     files = {}
+    siblings = list(siblings)
+    diffusers = is_diffusers(e.rfilename for e in siblings)
     for entry in siblings:
         name, size = entry.rfilename, entry.size
-        if inference_file(name, include):
+        if _diffusers_file(name, include) if diffusers else inference_file(name, include):
             if not isinstance(size, int) or size < 0:
                 raise ValueError(f"cannot budget download: missing file size for {name}")
             files[name] = size
-    if "config.json" not in files or not any(n.endswith(".safetensors") for n in files):
-        raise ValueError("model needs config.json and a root safetensors checkpoint")
+    if not _described(files) or not any(n.endswith(".safetensors") for n in files):
+        raise ValueError("model needs config.json and a root safetensors checkpoint (or, for a diffusion model, "
+                         "model_index.json and its parts as safetensors)")
     for pattern in include:
         if not any(fnmatch.fnmatch(n, pattern) for n in files):
             raise ValueError(f"recipe download_include matches no files: {pattern}")
@@ -83,14 +131,14 @@ def _manifest(snapshot: Path) -> Optional[dict]:
 
 def snapshot_complete(snapshot: Path, include: Iterable[str] = ()) -> bool:
     try:
-        if not (snapshot / "config.json").is_file():
+        if not any((snapshot / n).is_file() for n in ("config.json", DIFFUSERS_INDEX)):
             return False
         doc = _manifest(snapshot)
         if include and not set(include).issubset((doc or {}).get("include", [])):
             return False
         if doc is not None:
             files = doc["files"]
-            return (doc["revision"] == snapshot.name and "config.json" in files
+            return (doc["revision"] == snapshot.name and _described(files)
                     and any(n.endswith(".safetensors") for n in files)
                     and all(isinstance(size, int) and size >= 0
                             and not PurePosixPath(n).is_absolute() and ".." not in PurePosixPath(n).parts

@@ -1,0 +1,96 @@
+{
+  "name": "ltx-2.5-distilled",
+  "description": "Video with sound from text or a start picture with LTX-2.5 (22B, distilled, 8 steps, FP8), on one Spark. 960x544, up to about 5 seconds by default.",
+  "tags": [
+    "video",
+    "text-to-video",
+    "image-to-video",
+    "audio"
+  ],
+  "engine": "vllm-omni",
+  "media": "video",
+  "simple": {
+    "model": "Lightricks/LTX-2.5-Diffusers",
+    "quantization": "fp8",
+    "topology": "single-a",
+    "api_alias": "video"
+  },
+  "advanced": {
+    "gpu_memory_utilization": 0.6,
+    "download_include": [
+      "transformer/*",
+      "text_encoder/*",
+      "connectors/*",
+      "vae/*",
+      "audio_vae/*",
+      "vocoder/*",
+      "scheduler/*",
+      "tokenizer/*",
+      "processor/*"
+    ],
+    "env": {
+      "VLLM_OMNI_SERVER_STORAGE__FILE_TTL": "86400"
+    },
+    "extra_vllm_flags": {
+      "model-class-name": "LTX2DistilledOneStagePipeline",
+      "quantization": "fp8",
+      "stage-overrides": {
+        "0": {
+          "extras": {
+            "ltx2_use_conv_vae": true
+          }
+        }
+      },
+      "default-sampling-params": {
+        "0": {
+          "width": 960,
+          "height": 544,
+          "num_frames": 121,
+          "fps": 24,
+          "frame_rate": 24.0
+        }
+      }
+    }
+  },
+  "distributed_backend": "mp",
+  "verification": "experimental",
+  "image_hint": "vllm/vllm-omni:v0.34.0",
+  "default_mode": "standard",
+  "modes": {
+    "standard": {
+      "title": "One Spark",
+      "description": "On Spark A.",
+      "patch": {},
+      "measured": {}
+    },
+    "both-sparks": {
+      "title": "A copy on each Spark",
+      "description": "The same model on both Sparks: two clips at the same time. A single one is not faster.",
+      "patch": {
+        "simple": {
+          "topology": "replicated"
+        }
+      },
+      "measured": {}
+    }
+  },
+  "source": {
+    "min_twinspark": "0.9.0",
+    "title": "LTX-2.5 distilled — video with sound",
+    "url": "https://github.com/vllm-project/vllm-omni/blob/v0.34.0/recipes/LTX/LTX-2.5.md",
+    "author": "vLLM-Omni project (Apache-2.0); settings for the Spark by the TwinSpark maintainers",
+    "requirements": [
+      "The official vLLM-Omni image vllm/vllm-omni:v0.34.0 for ARM (about 13.5 GB to download), pulled on the first activation.",
+      "A Hugging Face token in TwinSpark, of an account that accepted the model's licence on huggingface.co/Lightricks/LTX-2.5-Diffusers.",
+      "The LTX-2.x Community License: free for companies below 10 million US dollars of yearly revenue; read it before commercial use.",
+      "Weights Lightricks/LTX-2.5-Diffusers, about 65 GiB per Spark that runs it (the parts of the distilled pipeline only)."
+    ],
+    "notes": [
+      "Not yet run on a DGX Spark by the TwinSpark maintainers. Checked without one: the command with vLLM-Omni 0.34's own parser and model registry.",
+      "vLLM-Omni's FP8 command for one 80 GB card, with the convolutional decoder: the default one fetches code from the internet while starting, which a TwinSpark container never does.",
+      "Width and height must be divisible by 32, the number of frames 8 x n + 1 (121 is 5 seconds). Steps are fixed at 8; a negative prompt is not used.",
+      "Finished clips stay in the container for a day at most and are gone when the model stops: download them.",
+      "Starting it stops the model that is running, as every activation does. To keep a language model beside it, put the two in one split profile (docs/diffusion.md)."
+    ]
+  }
+}

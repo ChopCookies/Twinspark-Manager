@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -28,9 +29,11 @@ from ..weights import (
     download_progress,
     expected_hashes,
     hf_repo_dir,
+    is_diffusers,
     partition_by_size,
     select_files,
     snapshot_complete,
+    spare_shards,
     sync_file_sizes,
     sync_files,
     verify_snapshot,
@@ -41,6 +44,7 @@ if TYPE_CHECKING:
     from ..schemas.config import RuntimeSettings
     from .tasks import TaskRegistry
 
+log = logging.getLogger("twinspark.agent.transfers")
 _PROGRESS_RE = re.compile(rb"^\s*([\d,]+)\s+(\d+)%")
 _DOWNLOAD_SCRIPT = (
     "import json, os, sys\n"
@@ -57,6 +61,22 @@ def _free_bytes(path: Path) -> int:
     return shutil.disk_usage(probe).free
 
 
+def _without_spare_shards(files: dict[str, int], repo: str, rev: str, hf_home: str,
+                          token: Optional[str]) -> dict[str, int]:
+    """A diffusion model's files without weights its own indexes do not name (weights.spare_shards). The indexes
+    are a few KB each. One that cannot be read costs only the saving: everything is downloaded then."""
+    from huggingface_hub import hf_hub_download
+    indexes = {}
+    for name in sorted(n for n in files if n.endswith(".safetensors.index.json")):
+        try:
+            path = hf_hub_download(repo, name, revision=rev, cache_dir=str(Path(hf_home) / "hub"), token=token)
+            indexes[name] = json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - see above; the download itself reports what is really wrong
+            log.info("could not read %s of %s; its folder is downloaded whole", name, repo)
+    spare = spare_shards(files, indexes)
+    return {n: size for n, size in files.items() if n not in spare}
+
+
 async def run_download(reg: "TaskRegistry", tid: str, rt: "RuntimeSettings", repo: str, rev: str,
                        include: list[str], token: Optional[str], verify: bool,
                        downloader: Optional[Callable[[dict], None]] = None) -> dict[str, Any]:
@@ -70,6 +90,8 @@ async def run_download(reg: "TaskRegistry", tid: str, rt: "RuntimeSettings", rep
     snap = hf_repo_dir(rt.hf_cache_dir, repo) / "snapshots" / rev
     include = sorted(set(include) | set((_manifest(snap) or {}).get("include", [])))
     files = select_files(info.siblings, include)
+    if is_diffusers(files):
+        files = await asyncio.to_thread(_without_spare_shards, files, repo, rev, rt.hf_cache_dir, token)
     total = sum(files.values())
     if rt.max_download_gib is not None and total > rt.max_download_gib * 1024 ** 3:
         raise RuntimeError(f"selected checkpoint is {total / 1024**3:.3f} GiB; "

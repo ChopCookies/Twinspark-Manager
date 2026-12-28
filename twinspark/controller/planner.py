@@ -218,6 +218,22 @@ class MemoryPlanner:
                           system_usage=system, runtime=0.4, control_plane=0.2,
                           safety_reserve=2.0).compute()
 
+    # ---- diffusion models ------------------------------------------------
+    @staticmethod
+    def media_utilization(explicit: Optional[float], weight_bytes: Optional[int],
+                          mem_total_gib: Optional[float] = None) -> float:
+        """The share of a node's memory a diffusion model is expected to need. vLLM-Omni takes what it needs
+        and reserves no KV pool, so this is only TwinSpark's own check that enough is free before the start:
+        the recipe's number, else the model files plus a quarter and 10 GiB for the engine and one render
+        (a rule of thumb, not a measurement)."""
+        if explicit:
+            return explicit
+        total = mem_total_gib or NODE_MEM_TOTAL_GIB
+        if not weight_bytes:
+            return 0.5
+        need = weight_bytes / 1024 ** 3 * 1.25 + 10
+        return max(0.10, min(MAX_GPU_MEMORY_UTILIZATION, round(need / total, 2)))
+
     # ---- the value handed to vLLM ---------------------------------------
     @staticmethod
     def gpu_memory_utilization(budget: NodeBudget) -> float:

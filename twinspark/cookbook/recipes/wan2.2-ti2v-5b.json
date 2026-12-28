@@ -1,0 +1,79 @@
+{
+  "name": "wan2.2-ti2v-5b",
+  "description": "Silent 720p video from text or a start picture with Wan 2.2 TI2V 5B, on one Spark. Slow: expect a quarter of an hour for 5 seconds.",
+  "tags": [
+    "video",
+    "text-to-video",
+    "image-to-video"
+  ],
+  "engine": "vllm-omni",
+  "media": "video",
+  "simple": {
+    "model": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+    "quantization": "bf16",
+    "topology": "single-a",
+    "api_alias": "video"
+  },
+  "advanced": {
+    "eager_mode": true,
+    "env": {
+      "VLLM_OMNI_SERVER_STORAGE__FILE_TTL": "86400"
+    },
+    "extra_vllm_flags": {
+      "vae-use-tiling": true,
+      "default-sampling-params": {
+        "0": {
+          "width": 1280,
+          "height": 704,
+          "num_frames": 121,
+          "fps": 24,
+          "frame_rate": 24.0,
+          "num_inference_steps": 30,
+          "guidance_scale": 5.0,
+          "extra_args": {
+            "flow_shift": 5.0
+          }
+        }
+      }
+    }
+  },
+  "distributed_backend": "mp",
+  "verification": "experimental",
+  "image_hint": "vllm/vllm-omni:v0.34.0",
+  "default_mode": "standard",
+  "modes": {
+    "standard": {
+      "title": "One Spark",
+      "description": "On Spark A.",
+      "patch": {},
+      "measured": {}
+    },
+    "both-sparks": {
+      "title": "A copy on each Spark",
+      "description": "The same model on both Sparks: two clips at the same time. A single one is not faster.",
+      "patch": {
+        "simple": {
+          "topology": "replicated"
+        }
+      },
+      "measured": {}
+    }
+  },
+  "source": {
+    "min_twinspark": "0.9.0",
+    "title": "Wan 2.2 TI2V 5B — 720p video",
+    "url": "https://github.com/vllm-project/vllm-omni/blob/v0.34.0/recipes/Wan-AI/Wan2.2-TI2V-5B-A100.md",
+    "author": "vLLM-Omni project (Apache-2.0); settings for the Spark by the TwinSpark maintainers",
+    "requirements": [
+      "The official vLLM-Omni image vllm/vllm-omni:v0.34.0 for ARM (about 13.5 GB to download), pulled on the first activation.",
+      "Weights Wan-AI/Wan2.2-TI2V-5B-Diffusers (Apache-2.0), about 32 GiB per Spark that runs it."
+    ],
+    "notes": [
+      "Not yet run on a DGX Spark by the TwinSpark maintainers. Checked without one: vLLM-Omni 0.34 started with this command and rendered through TwinSpark's gateway, on a CPU with a tiny random model of the same kind.",
+      "References from elsewhere: 288 s for 5 seconds at 50 steps on an A100 (vLLM-Omni); about 14 minutes at 30 steps on a Spark in ComfyUI. The recipe uses 30 steps when a request names none; 50 is the authors' quality setting.",
+      "Use 1280x704 or 704x1280, and 4 x n + 1 frames (121 is 5 seconds). The clips have no sound.",
+      "Finished clips stay in the container for a day at most and are gone when the model stops: download them.",
+      "Starting it stops the model that is running, as every activation does. To keep a language model beside it, put the two in one split profile (docs/diffusion.md)."
+    ]
+  }
+}

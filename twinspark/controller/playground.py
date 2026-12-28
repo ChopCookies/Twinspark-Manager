@@ -6,7 +6,8 @@ same rules as every ``/api`` route), replaces it with TwinSpark's own internal t
 to the gateway app in this process. Streams pass through as they come, so the page measures time to first
 token and tokens per second as an app would see them.
 
-* Only ``POST /v1/chat/completions``, ``POST /v1/completions`` and ``GET /v1/models``.
+* Only ``GET /v1/models``, ``POST /v1/chat/completions`` and ``/v1/completions``, and for a model that makes
+  pictures or video ``POST /v1/images/generations``, ``/v1/images/edits`` and ``/v1/videos`` with its jobs.
 * The management key never reaches a backend, and no app key is used or counted: playground requests do not
   show up in the per-key usage.
 * With ``gateway_mode: standalone`` the request is served by the controller's copy of the routing, not by
@@ -16,6 +17,7 @@ token and tokens per second as an app would see them.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from fastapi import HTTPException
@@ -26,7 +28,9 @@ from ..api.deps import _bucket, _too_many, check_key
 from ..gateway.app import build_gateway_app
 
 PREFIX = "/api/v1/playground"
-_ALLOWED = {("POST", "/v1/chat/completions"), ("POST", "/v1/completions"), ("GET", "/v1/models")}
+_ALLOWED = {("POST", "/v1/chat/completions"), ("POST", "/v1/completions"), ("GET", "/v1/models"),
+            ("POST", "/v1/images/generations"), ("POST", "/v1/images/edits"), ("POST", "/v1/videos")}
+_CLIP = re.compile(r"/v1/videos/[A-Za-z0-9_-]{1,100}(/content)?")       # GET: a clip's state, or the clip
 _DROP = {b"authorization", b"x-api-key", b"cookie", b"origin", b"referer"}
 
 
@@ -52,9 +56,12 @@ class Playground:
             await _json(send, exc.status_code, {"detail": exc.detail}, exc.headers)
             return
         path = scope["path"][len(PREFIX):] or "/"
-        if (scope["method"], path) not in _ALLOWED:
-            await _json(send, 404, {"detail": "the playground offers /v1/chat/completions, /v1/completions and "
-                                              "/v1/models"})
+        clip = _CLIP.fullmatch(path)
+        if (scope["method"], path) not in _ALLOWED and not (
+                clip and (scope["method"] == "GET" or (scope["method"] == "DELETE" and not clip.group(1)))):
+            await _json(send, 404, {"detail": "the playground offers /v1/models, /v1/chat/completions, "
+                                              "/v1/completions, /v1/images/generations, /v1/images/edits and "
+                                              "/v1/videos"})
             return
         token = self.controller.gateway.internal_token
         headers = [(k, v) for k, v in scope["headers"] if k.lower() not in _DROP]
@@ -73,4 +80,4 @@ async def _json(send, status: int, body: dict[str, Any], headers: dict[str, str]
 
 def routes(controller) -> list[Route]:
     endpoint = Playground(controller)
-    return [Route(PREFIX + "/v1/{rest:path}", endpoint, methods=["GET", "POST"])]
+    return [Route(PREFIX + "/v1/{rest:path}", endpoint, methods=["GET", "POST", "DELETE"])]

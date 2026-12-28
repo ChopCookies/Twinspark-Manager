@@ -4,6 +4,10 @@ Apps talk to one OpenAI-compatible endpoint on node A (`http://<node-a>:8000/v1`
 model name. This page is about who may use it (keys), how the gateway picks a backend for an alias, what
 answers while it is switching, and the process it runs in.
 
+Language models answer the usual text endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/responses`, …).
+Models that make pictures or video answer `/v1/images/generations`, `/v1/images/edits` and `/v1/videos` instead, with
+the same keys and aliases: [Pictures and video](diffusion.md#from-your-apps).
+
 ## One key per app
 
 Each app gets a key of its own: Hermes, OpenClaw, a friend's laptop. A key can be limited to some aliases

@@ -193,8 +193,12 @@ tokens per second** and the token counts under each answer. *Copy as curl* gives
 with `$TWINSPARK_API_KEY` where an app key goes (see [Keys & usage](gateway.md#one-key-per-app)).
 
 It uses the management session you are signed in with, not an app key: requests go to
-`/api/v1/playground/v1/chat/completions` on node A (`/v1/completions` and `/v1/models` too, nothing else),
+`/api/v1/playground/v1/chat/completions` on node A (`/v1/completions` and `/v1/models` too),
 which checks the management key, replaces it with TwinSpark's own internal token and passes the stream
 through unchanged. The management key never reaches a backend, and playground requests are not counted in
 any app's usage. With `gateway_mode: standalone` the playground is served from the controller's process, so
 a switch does not wait for a playground answer.
+
+With a model that [makes pictures or video](diffusion.md) the same page becomes a small studio: a prompt, a size, an
+optional start picture, and the results to look at and download. It uses `/v1/images/generations`,
+`/v1/images/edits` and `/v1/videos` under the same path and rules.

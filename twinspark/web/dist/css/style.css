@@ -451,3 +451,10 @@ svg.memtl .min-label { fill:var(--bad); }
 .pg-input{margin-top:12px}
 .pg-input textarea{width:100%;margin-bottom:8px}
 #pg-system{width:100%;margin-top:6px}
+#pg-media-prompt{width:100%}
+.pg-start{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--stroke)}
+.pg-shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px;margin-top:12px;align-items:start}
+.pg-shot{margin:0;border:1px solid var(--stroke);border-radius:12px;background:var(--panel);overflow:hidden;min-width:0;display:flex;flex-direction:column}
+.pg-shot img,.pg-shot video{display:block;width:100%;height:auto;background:#000}
+.pg-shot figcaption{padding:10px 12px;display:grid;gap:6px;font-size:13px;overflow-wrap:anywhere}
+.pg-wait{display:flex;gap:10px;align-items:center;justify-content:center;min-height:180px;background:var(--panel-2);color:var(--ink-2);font-size:13px}

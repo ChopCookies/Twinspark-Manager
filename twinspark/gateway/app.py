@@ -12,12 +12,20 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from . import multipart
 from .gateway import Gateway, RouteState
 
 # Endpoints forwarded to vLLM. /v1/models is answered by the gateway itself.
-# (audio/transcriptions is multipart, which this JSON-rewriting gateway cannot route by alias.)
 _FORWARDED = {"chat/completions", "completions", "embeddings", "responses", "rerank",
               "score", "tokenize", "detokenize", "classify", "pooling"}
+# Endpoints of diffusion models (engine vllm-omni) and what they make. Making a clip takes minutes, so
+# POST /v1/videos answers at once with a job; the clip is asked for and fetched under /v1/videos/{id}.
+_MEDIA = {"images/generations": "image", "images/edits": "image", "videos": "video"}
+_MULTIPART = {"images/edits", "videos"}
+_MADE = {"image": "pictures", "video": "video"}
+# Fields that make the engine open a file or fetch another model by path or name: a client has no say in that.
+_REFUSED_FIELDS = ("lora", "frame_interpolation_model_path")
+_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 _HOP_BY_HOP = {"content-length", "transfer-encoding", "connection", "keep-alive",
                "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade"}
 # Only failures before sending a request may move a POST to another replica.
@@ -62,6 +70,16 @@ _PROMPT_RE = re.compile(rb'"prompt_tokens"\s*:\s*(\d+)')
 _COMPLETION_RE = re.compile(rb'"completion_tokens"\s*:\s*(\d+)')
 
 
+def _wrong_kind(st: RouteState, kind: str | None) -> JSONResponse:
+    """The alias has a model that cannot do what was asked: say what it does and where to ask instead."""
+    if st.media is None:
+        does = "answers with text; it does not make " + _MADE[kind or "image"]
+    else:
+        does = f"makes {_MADE[st.media]}: use " + ("/v1/images/generations or /v1/images/edits" if st.media == "image"
+                                                    else "/v1/videos")
+    return _error(400, f"{st.alias!r} {does}", "wrong_model_kind", param="model")
+
+
 def _usage(tail: bytes, events: int) -> tuple[int, int, bool]:
     """Tokens of one response from its ``usage`` (a JSON body, or the last chunk of a stream that asked for
     ``stream_options.include_usage``); otherwise the number of streamed events, marked estimated."""
@@ -86,6 +104,8 @@ def _model_entry(st: RouteState) -> dict:
              "root": st.served_model, "twinspark": st.to_payload()}
     if st.max_model_len:
         entry["max_model_len"] = st.max_model_len
+    if st.media:
+        entry["type"] = st.media
     return entry
 
 
@@ -131,7 +151,8 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
 
     async def forward(request: Request):
         path = request.path_params["path"]
-        if path not in _FORWARDED:
+        kind = _MEDIA.get(path)
+        if path not in _FORWARDED and kind is None:
             return _error(404, f"unsupported endpoint /v1/{path}", "not_found")
         key = gateway.authenticate(request.headers.get("authorization"))
         if key is None:
@@ -140,24 +161,44 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
         if raw is None:
             return _error(413, f"request body larger than {max_request_bytes // 1024 ** 2} MiB",
                           "invalid_request_error")
-        try:
-            body = json.loads(raw)
-        except (json.JSONDecodeError, ValueError):
-            return _error(400, "request body must be JSON", "invalid_request_error")
-        if not isinstance(body, dict):
-            return _error(400, "request body must be a JSON object", "invalid_request_error")
-        model = body.get("model")
+        parts: list[multipart.Part] = []
+        body: dict = {}
+        if path in _MULTIPART:
+            try:
+                parts = multipart.parse(request.headers.get("content-type", ""), raw)
+                model = multipart.field(parts, "model")
+            except multipart.MultipartError as exc:
+                return _error(400, str(exc), "invalid_request_error")
+            given = {p.name for p in parts}
+        else:
+            try:
+                body = json.loads(raw)
+            except (json.JSONDecodeError, ValueError):
+                return _error(400, "request body must be JSON", "invalid_request_error")
+            if not isinstance(body, dict):
+                return _error(400, "request body must be a JSON object", "invalid_request_error")
+            model = body.get("model")
+            given = {k for k, v in body.items() if v is not None}
+        if kind and (refused := [f for f in _REFUSED_FIELDS if f in given]):
+            return _error(400, f"{refused[0]!r} is not accepted through the gateway", "invalid_request_error",
+                          param=refused[0])
         if model is not None and (not isinstance(model, str) or not model.strip()):
             return _error(400, "model must be a non-empty string", "invalid_request_error", param="model")
 
-        st = gateway.resolve(model)
+        if kind and model is None:
+            # "default" is the chat model's name: without one, the model that makes this is meant
+            st = next(iter(gateway.media_routes(kind, key)), None)
+            if st is None:
+                return _error(404, f"no model that makes {_MADE[kind]} is running", "model_not_found")
+        else:
+            st = gateway.resolve(model)
         if st is None:
             return _error(404, f"unknown model/alias: {str(model)[:120]!r}", "model_not_found")
         if not gateway.allows(key, st.alias):
             return _error(403, f"this key may not use {st.alias!r}", "permission_denied")
         target, served, backend_base_headers, fallback = st, st.served_model, gateway.backend_headers(st), None
         if st.draining or not st.backends or st.down_reason:
-            fb = gateway.fallback_for(st.alias)
+            fb = gateway.fallback_for(st.alias, kind)
             if fb is None:
                 msg = ("model is down: " + st.down_reason) if st.down_reason else \
                     "model is switching or not loaded; retry shortly"
@@ -165,9 +206,16 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
                               headers={"Retry-After": str(st.retry_after)}, state=st.to_payload())
             # answered elsewhere while this alias switches: the drain does not wait for these requests
             target, served, backend_base_headers, fallback = fb
+        elif st.media != kind:
+            return _wrong_kind(st, kind)
 
-        body["model"] = served
-        payload = json.dumps(body, separators=(",", ":")).encode()
+        if path in _MULTIPART:
+            content_type, payload = multipart.build(multipart.with_field(parts, "model", served or ""))
+            backend_base_headers = {**backend_base_headers, "content-type": content_type}
+        else:
+            body["model"] = served
+            payload = json.dumps(body, separators=(",", ":")).encode()
+        parts, raw = [], b""                     # an uploaded clip is not held twice while the engine works
         tok = target.acquire()
         upstream = None
         backend = None
@@ -227,7 +275,7 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
                 released = True
                 target.backend_done(backend)
                 target.release(tok)
-                prompt, completion, estimated = _usage(bytes(tail), events)
+                prompt, completion, estimated = (0, 0, False) if kind else _usage(bytes(tail), events)
                 gateway.record_usage(key.get("id") or "?", st.alias, prompt, completion, estimated)
 
         if (max_response_bytes is not None
@@ -302,9 +350,72 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
 
         return StreamingResponse(body_iter(), status_code=upstream.status_code, headers=headers)
 
+    async def video(request: Request):
+        """A video job: its state, its clip (``/content``), or delete it.
+
+        Job numbers are the engine's own, so nothing is remembered here: every video model the key may use is
+        asked, and the one that knows the job answers. Also while a switch drains the alias, because a client
+        still wants the clip it is waiting for."""
+        key = gateway.authenticate(request.headers.get("authorization"))
+        if key is None:
+            return _error(401, "invalid api key", "invalid_api_key")
+        job, part = request.path_params["job"], request.path_params.get("part")
+        if not _VIDEO_ID.fullmatch(job) or part not in (None, "content") or (part and request.method != "GET"):
+            return _error(404, "video not found", "not_found")
+        failure, path = None, f"/v1/videos/{job}" + ("/content" if part else "")
+        for st in gateway.media_routes("video", key):
+            for backend in list(st.backends):
+                tok = st.acquire()
+                st.requests -= 1                 # asking for a clip is not another request to the model
+                try:
+                    answer = await _relay(st, tok, backend, request.method, path)
+                except httpx.HTTPError as exc:
+                    failure = exc
+                    continue
+                if answer is not None:
+                    return answer
+        if failure is not None:
+            return _error(502, f"backend request failed: {type(failure).__name__}", "backend_error")
+        return _error(404, "video not found: it was made by a model that is no longer running, or it was deleted",
+                      "not_found")
+
+    async def _relay(st: RouteState, tok: int, backend: str, method: str, path: str) -> Response | None:
+        """One request to one backend, streamed back; None when it answers 404 for a job it does not know."""
+        upstream = None
+        try:
+            headers = {k: v for k, v in gateway.backend_headers(st).items() if k != "content-type"}
+            upstream = await gateway._client.send(
+                gateway._client.build_request(method, backend + path, headers=headers), stream=True)
+            if upstream.status_code == 404:
+                body = await upstream.aread()
+                st.release(tok)
+                # the engine also says 404 for a clip that is not finished: that is an answer
+                return Response(body, 404, media_type="application/json") if b"in-progress" in body else None
+        except BaseException:
+            if upstream is not None:
+                with anyio.CancelScope(shield=True):
+                    await upstream.aclose()
+            st.release(tok)
+            raise
+        keep = {k: v for k, v in upstream.headers.items() if k.lower() in ("content-type", "content-disposition",
+                                                                          "content-length", "content-encoding")}
+
+        async def chunks():
+            try:
+                async for chunk in upstream.aiter_raw():
+                    yield chunk
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await upstream.aclose()
+                st.release(tok)
+
+        return StreamingResponse(chunks(), status_code=upstream.status_code, headers=keep)
+
     return Starlette(routes=[
         Route("/v1/models", list_models, methods=["GET"]),
         Route("/v1/models/{model:path}", get_model, methods=["GET"]),
+        Route("/v1/videos/{job}", video, methods=["GET", "DELETE"]),
+        Route("/v1/videos/{job}/{part}", video, methods=["GET"]),
         Route("/v1/{path:path}", forward, methods=["POST"]),
         Route("/twinspark/status", status, methods=["GET"]),
         Route("/health", health, methods=["GET"]),

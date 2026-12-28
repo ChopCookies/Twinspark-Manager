@@ -95,6 +95,18 @@ def test_a_chat_streams_through_with_the_management_key_only(backend, served):
         token, _ = c.create_key("an app")
         assert client.post("/api/v1/playground/v1/chat/completions", json=body,
                            headers={"authorization": f"Bearer {token}"}).status_code == 401
+        # a picture or video model's endpoints pass, with the size limits of uploads, not of the management API
+        c.gateway.set_route("video", [url], "clips", "rev-1", media="video")
+        big = {"input_reference": ("s.png", b"x" * 5 * 1024 ** 2, "image/png")}
+        r = client.post("/api/v1/playground/v1/videos", data={"model": "video", "prompt": "x"}, files=big,
+                        headers={"x-api-key": KEY})
+        assert r.status_code == 404 and "Not Found" in r.text     # the backend answered: no such route
+        for path, method, code in (("videos/abc", "GET", 404), ("videos/abc/content", "GET", 404),
+                                   ("videos/abc", "DELETE", 404), ("videos", "GET", 404), ("videos/a.b", "GET", 404)):
+            r = client.request(method, f"/api/v1/playground/v1/{path}", headers={"x-api-key": KEY})
+            assert r.status_code == code
+            assert ("playground offers" in r.text) == (path in ("videos", "videos/a.b"))
+        assert client.get("/api/v1/playground/v1/videos/abc").status_code == 401
         # nothing else of the OpenAI API
         r = client.post("/api/v1/playground/v1/embeddings", json={"model": "coder", "input": "x"},
                         headers={"x-api-key": KEY})

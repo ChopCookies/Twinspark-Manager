@@ -25,6 +25,27 @@
       "verification": "verified"
     },
     {
+      "default_mode": "standard",
+      "engine": "vllm-omni",
+      "files": [
+        {
+          "path": "twinspark/cookbook/recipes/flux2-klein-4b.json",
+          "sha256": "ea2795994fc4d8a346b03a844a7e3adaa73e3cdac48b9a357ffa2139100091bf",
+          "size": 2443
+        }
+      ],
+      "min_twinspark": "0.9.0",
+      "model": "black-forest-labs/FLUX.2-klein-4B",
+      "modes": [
+        "standard",
+        "both-sparks"
+      ],
+      "name": "flux2-klein-4b",
+      "title": "FLUX.2 [klein] 4B — pictures and edits",
+      "topology": "single-a",
+      "verification": "experimental"
+    },
+    {
       "default_mode": "latency",
       "engine": "vllm",
       "files": [
@@ -81,6 +102,27 @@
       "modes": [],
       "name": "inkling-2-mini-single",
       "title": "Inkling 2 Mini — NVIDIA single-Spark DSpark recipe",
+      "topology": "single-a",
+      "verification": "experimental"
+    },
+    {
+      "default_mode": "standard",
+      "engine": "vllm-omni",
+      "files": [
+        {
+          "path": "twinspark/cookbook/recipes/ltx-2.5-distilled.json",
+          "sha256": "5ab655c7f435b09c24457249f67d87e6b9b39b210cbe66bbd26bb7b5a4b805fe",
+          "size": 3503
+        }
+      ],
+      "min_twinspark": "0.9.0",
+      "model": "Lightricks/LTX-2.5-Diffusers",
+      "modes": [
+        "standard",
+        "both-sparks"
+      ],
+      "name": "ltx-2.5-distilled",
+      "title": "LTX-2.5 distilled — video with sound",
       "topology": "single-a",
       "verification": "experimental"
     },
@@ -218,7 +260,50 @@
       "title": "SmolLM2-135M smoke test (single-a; duplicate as pp2 to test both nodes)",
       "topology": "single-a",
       "verification": "verified"
+    },
+    {
+      "default_mode": "standard",
+      "engine": "vllm-omni",
+      "files": [
+        {
+          "path": "twinspark/cookbook/recipes/wan2.2-ti2v-5b.json",
+          "sha256": "e2767088a97afbc4e116eb73c5685a2f62cdd6bece436bc572c1a9ae9fe8eee4",
+          "size": 2957
+        }
+      ],
+      "min_twinspark": "0.9.0",
+      "model": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+      "modes": [
+        "standard",
+        "both-sparks"
+      ],
+      "name": "wan2.2-ti2v-5b",
+      "title": "Wan 2.2 TI2V 5B — 720p video",
+      "topology": "single-a",
+      "verification": "experimental"
+    },
+    {
+      "default_mode": "standard",
+      "engine": "vllm-omni",
+      "files": [
+        {
+          "path": "twinspark/cookbook/recipes/z-image-turbo.json",
+          "sha256": "64bc4b34743ee7464abd1342bcb81ca12081f1421b968f62d75e0f536c611fb5",
+          "size": 2779
+        }
+      ],
+      "min_twinspark": "0.9.0",
+      "model": "Tongyi-MAI/Z-Image-Turbo",
+      "modes": [
+        "standard",
+        "fp8",
+        "both-sparks"
+      ],
+      "name": "z-image-turbo",
+      "title": "Z-Image Turbo — pictures from text",
+      "topology": "single-a",
+      "verification": "experimental"
     }
   ],
-  "twinspark_version": "0.8.2"
+  "twinspark_version": "0.9.0"
 }

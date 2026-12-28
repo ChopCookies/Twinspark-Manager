@@ -16,6 +16,7 @@ from ..schemas.enums import ActivationStage
 from ..schemas.job import Job, JobStep
 from ..schemas.profile import ProfileRevision
 from . import kits as kit_ctl
+from . import media
 from .agent_client import AgentActionError, AgentClient
 from .launch import LaunchError, LaunchPlan, LaunchPlanner
 from .measurements import Measurements, kv_memory_from_log, resolve_kv
@@ -240,6 +241,11 @@ class ActivationCoordinator:
         return [(m["repo"], m["revision"], m["include"], m["nodes"])
                 for m in self.plan.model_requirements]
 
+    @staticmethod
+    def _media_nodes(rev: ProfileRevision) -> set[str]:
+        """The nodes that get a diffusion model: no KV pool, no startup claim."""
+        return {n for part in rev.parts() if part.draft.media is not None for n in part.required_nodes()}
+
     def _util(self, rev: ProfileRevision, mem_total: Optional[float]) -> float:
         return rev.draft.advanced.gpu_memory_utilization or self.planner.gpu_memory_utilization(
             self.planner.reserve_budget(mem_total_gib=mem_total))
@@ -260,7 +266,12 @@ class ActivationCoordinator:
             totals = [t for t in totals if t]
             mem_total = min(totals) if totals else job.payload.get("mem_total_gib")
             util = self._util(part, mem_total)
-            if spec is not None:
+            if part.draft.media is not None:
+                util = self.planner.media_utilization(a.gpu_memory_utilization, getattr(spec, "weight_bytes", None),
+                                                      mem_total)
+                notes.append(f"{part.profile_name}: makes {'pictures' if part.draft.media == 'image' else 'video'}; "
+                             f"expects {util:.0%} of the memory")
+            elif spec is not None:
                 # the KV size of exactly this setup: never one that another profile of the model measured
                 kvb, kv_src, kv_note = resolve_kv(self.measurements, part.draft, part.identity, nodes[0])
                 spec = replace(spec, kv_bytes_per_token=kvb)
@@ -319,8 +330,9 @@ class ActivationCoordinator:
                          f"{', '.join(self.scope['kept'])}'s half keeps serving")
         job.payload["warnings"] = ([n for n in self.plan.notes if n.startswith("WARNING")]
                                    + list(job.payload.get("startup_warnings") or []))
-        return "plan ready (" + ", ".join(f"{n}: gpu_memory_utilization={u:.2f}"
-                                          for n, u in node_utils.items()) + "); " + "; ".join(notes)
+        media_on = self._media_nodes(rev)
+        return "plan ready (" + ", ".join(f"{n}: {'expected memory' if n in media_on else 'gpu_memory_utilization'}"
+                                          f"={u:.2f}" for n, u in node_utils.items()) + "); " + "; ".join(notes)
 
     def _startup_verdicts(self, part, spec: ModelSpec, util: float, nodes: list[str]) -> dict[str, dict]:
         """Per-node startup verdict from the drafter-aware plan (planner.plan_node), using the last
@@ -502,6 +514,8 @@ class ActivationCoordinator:
         started = time.monotonic()
         while True:
             busy, oldest = self.gateway.inflight(aliases)
+            clips = await media.running_clips(self.gateway, aliases)     # made after their request was answered
+            busy += clips
             if busy == 0:
                 waited = time.monotonic() - started
                 return "drained " + ", ".join(aliases) + (f" after {waited:.0f}s" if waited >= 1 else "")
@@ -512,6 +526,7 @@ class ActivationCoordinator:
             if waited >= limit:
                 break
             step.message = (f"waiting for {busy} running request(s)"
+                            + (f" ({clips} of them clip(s) in the making)" if clips else "")
                             + (f", the longest for {oldest:.0f}s" if oldest is not None else "")
                             + (f" — {policy} after {limit:.0f}s" if policy != "wait" else
                                f" — waits up to {limit:.0f}s, cancel the switch to keep the old model"))
@@ -523,7 +538,8 @@ class ActivationCoordinator:
             return (f"drained {', '.join(aliases)}: forced after {waited:.0f}s with {busy} request(s) still running"
                     f"{longest}; they end with the old model")
         raise RuntimeError(
-            f"switch aborted: {busy} request(s) still running on {', '.join(aliases)} after {waited:.0f}s{longest}. "
+            f"switch aborted: {busy} request(s) still running on {', '.join(aliases)} after {waited:.0f}s{longest}"
+            f"{f', {clips} of them clip(s) in the making' if clips else ''}. "
             f"The old model keeps serving. Switch again when they are done, or choose drain 'wait' (waits for "
             f"them, up to {rt.drain_wait_max_s}s) or 'force' (ends them).")
 
@@ -589,12 +605,17 @@ class ActivationCoordinator:
             report.append(line)
             if not self.dry_run and total and rt.free_memory_gate:
                 if tel["mem_available_gib"] + 0.5 < need:
+                    if n in self._media_nodes(rev):
+                        raise RuntimeError(
+                            f"node {n}: only {tel['mem_available_gib']:.1f} GiB available, but this model is expected "
+                            f"to need about {need:.0f} GiB; stop other processes, or lower the profile's expected "
+                            f"memory (gpu_memory_utilization {util:.2f} x {total:.1f} GiB) if you measured less")
                     raise RuntimeError(
                         f"node {n}: only {tel['mem_available_gib']:.1f} GiB available but vLLM will "
                         f"claim {need:.1f} GiB (gpu_memory_utilization "
                         f"{util:.2f} x {total:.1f} GiB) — out of memory "
                         f"expected; stop other processes or lower gpu_memory_utilization")
-                if tel.get("mem_free_gib", need) + 0.5 < need:
+                if tel.get("mem_free_gib", need) + 0.5 < need and n not in self._media_nodes(rev):
                     report.append(f"{n}: WARNING free memory {tel['mem_free_gib']:.1f} GiB < "
                                   f"{need:.1f} GiB — vLLM's startup check may refuse "
                                   f"(page cache not dropped?)")
@@ -683,9 +704,15 @@ class ActivationCoordinator:
         headers = self.gateway.backend_headers()
         out = []
         async with httpx.AsyncClient(timeout=180) as client:
-            endpoints = {(url, self.plan.route_models.get(alias, self.plan.served_model_name))
+            endpoints = {(url, self.plan.route_models.get(alias, self.plan.served_model_name),
+                          self.plan.route_media.get(alias, ""))
                          for alias, urls in self.plan.routes.items() for url in urls}
-            for url, model in sorted(endpoints):
+            for url, model, kind in sorted(endpoints):
+                if kind:
+                    step.message = f"checking {model}: " + ("one small picture" if kind == "image" else "is it listed")
+                    self.persist(job)
+                    out.append(await media.smoke_test(client, url, model, kind, headers))
+                    continue
                 t0 = time.perf_counter()
                 r = await client.post(f"{url}/v1/completions", headers=headers, json={
                     "model": model, "prompt": "Hello", "max_tokens": 8,
@@ -711,7 +738,7 @@ class ActivationCoordinator:
                             job.payload["max_model_len"] = mml
                 except (httpx.HTTPError, ValueError, KeyError, IndexError):
                     pass
-        return "test completion ok (" + ", ".join(out) + ")"
+        return ("test ok (" if self.plan.route_media else "test completion ok (") + ", ".join(out) + ")"
 
     async def _route(self, job: Job, rev: ProfileRevision, step: JobStep) -> str:
         node_of = {c.health_url: c.node for c in self.plan.containers if c.health_url}   # for per-node weights
@@ -719,7 +746,8 @@ class ActivationCoordinator:
             model = self.plan.route_models.get(alias, self.plan.served_model_name)
             self.gateway.set_route(alias, backends, model, rev.revision_id,
                                    max_model_len=(job.payload.get("models") or {}).get(model, {}).get(
-                                       "max_model_len", job.payload.get("max_model_len")), nodes=node_of)
+                                       "max_model_len", job.payload.get("max_model_len")), nodes=node_of,
+                                   media=self.plan.route_media.get(alias))
         # Aliases the previous deployment had but this one does not use: reopen them (so they do
         # not stay "switching" forever) and forget idle ones, so clients get a clean 404.
         stale = [a for a in self.drained if a not in self.plan.routes]

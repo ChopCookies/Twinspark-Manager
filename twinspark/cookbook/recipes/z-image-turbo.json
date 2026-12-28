@@ -1,0 +1,80 @@
+{
+  "name": "z-image-turbo",
+  "description": "Pictures from text with Z-Image Turbo (6B, 9 steps), on one Spark. Also redraws a picture you give it.",
+  "tags": [
+    "image",
+    "text-to-image",
+    "image-to-image"
+  ],
+  "engine": "vllm-omni",
+  "media": "image",
+  "simple": {
+    "model": "Tongyi-MAI/Z-Image-Turbo",
+    "quantization": "bf16",
+    "topology": "single-a",
+    "api_alias": "image"
+  },
+  "advanced": {
+    "extra_vllm_flags": {
+      "default-sampling-params": {
+        "0": {
+          "num_inference_steps": 9,
+          "guidance_scale": 0.0
+        }
+      }
+    }
+  },
+  "distributed_backend": "mp",
+  "verification": "experimental",
+  "image_hint": "vllm/vllm-omni:v0.34.0",
+  "default_mode": "standard",
+  "modes": {
+    "standard": {
+      "title": "Standard (BF16)",
+      "description": "The model as published, on Spark A.",
+      "patch": {},
+      "measured": {}
+    },
+    "fp8": {
+      "title": "FP8",
+      "description": "Converted to FP8 while loading: less memory, and faster on the RTX card vLLM-Omni measured. Untried on a Spark.",
+      "patch": {
+        "simple": {
+          "quantization": "fp8"
+        },
+        "advanced": {
+          "extra_vllm_flags": {
+            "quantization": "fp8"
+          }
+        }
+      },
+      "measured": {}
+    },
+    "both-sparks": {
+      "title": "A copy on each Spark",
+      "description": "The same model on both Sparks: two pictures at the same time. A single one is not faster.",
+      "patch": {
+        "simple": {
+          "topology": "replicated"
+        }
+      },
+      "measured": {}
+    }
+  },
+  "source": {
+    "min_twinspark": "0.9.0",
+    "title": "Z-Image Turbo — pictures from text",
+    "url": "https://github.com/vllm-project/vllm-omni/blob/v0.34.0/recipes/Tongyi-MAI/Z-Image-Turbo.md",
+    "author": "vLLM-Omni project (Apache-2.0); settings for the Spark by the TwinSpark maintainers",
+    "requirements": [
+      "The official vLLM-Omni image vllm/vllm-omni:v0.34.0 for ARM (about 13.5 GB to download), pulled on the first activation.",
+      "Weights Tongyi-MAI/Z-Image-Turbo (Apache-2.0), about 31 GiB per Spark that runs it."
+    ],
+    "notes": [
+      "Not yet run on a DGX Spark by the TwinSpark maintainers. Checked without one: the command with vLLM-Omni 0.34's own parser and model registry.",
+      "Reference from elsewhere: vLLM-Omni's authors measured about 9.5 s per 1024x1024 picture (5.6 s with FP8) on an RTX 5880.",
+      "Requests that name no steps or guidance get the 9 steps and guidance 0 this distilled model is made for. It takes no negative prompt.",
+      "Starting it stops the model that is running, as every activation does. To keep a language model beside it, put the two in one split profile (docs/diffusion.md)."
+    ]
+  }
+}

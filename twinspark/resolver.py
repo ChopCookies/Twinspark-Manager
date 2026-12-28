@@ -22,13 +22,15 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Optional
+from types import SimpleNamespace
+from typing import Any, Iterable, Optional
 from urllib.parse import quote
 
 import httpx
 
 from .controller.planner import ModelSpec, make_spec_from_hf
 from .netguard import guard_request
+from .weights import DIFFUSERS_INDEX, is_diffusers, select_files, spare_shards
 
 _SHA40 = re.compile(r"^[0-9a-f]{40}\Z")
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}\Z")
@@ -60,12 +62,14 @@ def _strip_ref(ref: str) -> tuple[str, str]:
 
 def resolve_hf_revision(ref: str, token: Optional[str] = None,
                         client: Optional[httpx.Client] = None,
-                        want_config: bool = True) -> dict[str, Any]:
+                        want_config: bool = True, include: Iterable[str] = ()) -> dict[str, Any]:
     """Resolve ``org/model@branch`` → commit sha + config.json + weight size.
 
     Returns a dict suitable for building a :class:`ModelSpec` and pinning a profile:
     ``{repo, branch, revision, config, weight_bytes}``. Raises ``ValueError`` when
-    the repo/branch cannot be resolved.
+    the repo/branch cannot be resolved. A diffusion model (``model_index.json`` instead of
+    ``config.json``) comes back with that file under ``diffusers`` and ``config`` None; its size counts
+    the files that would be staged with ``include``.
     """
     repo, branch = _strip_ref(ref)
     close = client is None
@@ -94,6 +98,10 @@ def resolve_hf_revision(ref: str, token: Optional[str] = None,
 
         # 2) pull config.json at that revision
         base = f"https://huggingface.co/{repo}/resolve/{sha}"
+        siblings = [s for s in info.get("siblings") or [] if isinstance(s, dict) and s.get("rfilename")]
+        if is_diffusers(s["rfilename"] for s in siblings):
+            return {"repo": repo, "branch": branch, "revision": sha, "config": None,
+                    **_diffusers_facts(client, base, siblings, include, h)}
         cfg_resp = client.get(f"{base}/config.json", headers=h, follow_redirects=True)
         cfg_resp.raise_for_status()
         try:
@@ -126,8 +134,33 @@ def resolve_hf_revision(ref: str, token: Optional[str] = None,
             client.close()
 
 
+def _diffusers_facts(client: httpx.Client, base: str, siblings: list[dict], include: Iterable[str],
+                     headers: dict[str, str]) -> dict[str, Any]:
+    """``model_index.json`` and the size of what will be staged; best effort (a gated repository answers 401)."""
+    def fetch(name: str) -> Any:
+        try:
+            return client.get(f"{base}/{name}", headers=headers, follow_redirects=True).raise_for_status().json()
+        except (httpx.HTTPError, ValueError):
+            return None
+    index = fetch(DIFFUSERS_INDEX)
+    weight_bytes: Optional[int] = None
+    try:
+        files = select_files([SimpleNamespace(rfilename=s["rfilename"], size=s.get("size")) for s in siblings], include)
+        shards = {n: fetch(n) for n in files if n.endswith(".safetensors.index.json")}
+        spare = spare_shards(files, {n: d for n, d in shards.items() if d})
+        weight_bytes = sum(size for n, size in files.items() if n not in spare)
+    except ValueError:
+        pass
+    return {"diffusers": index if isinstance(index, dict) else {}, "weight_bytes": weight_bytes}
+
+
 def spec_from_resolved(resolved: dict[str, Any]) -> ModelSpec:
     """Build a planner ModelSpec from :func:`resolve_hf_revision` output."""
+    if resolved.get("diffusers") is not None:
+        # no layers, heads or KV cache to plan with: only the size on disk and the pipeline the image must know
+        pipeline = resolved["diffusers"].get("_class_name")
+        return ModelSpec(num_params=0, layers=0, num_kv_heads=0, head_dim=0, weight_bytes=resolved.get("weight_bytes"),
+                         architectures=(pipeline,) if isinstance(pipeline, str) else ())
     return make_spec_from_hf(resolved["config"], resolved.get("weight_bytes"))
 
 

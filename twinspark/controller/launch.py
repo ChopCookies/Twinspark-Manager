@@ -104,6 +104,7 @@ class LaunchPlan(BaseModel):
     containers: list[ContainerSpec]
     routes: dict[str, list[str]]                     # alias -> backend base URLs
     route_models: dict[str, str] = Field(default_factory=dict)
+    route_media: dict[str, str] = Field(default_factory=dict)   # alias -> "image" | "video" (diffusion models only)
     node_utilization: dict[str, float] = Field(default_factory=dict)
     model_requirements: list[dict[str, Any]] = Field(default_factory=list)
     start_order: list[list[str]]                     # waves of container names
@@ -193,6 +194,7 @@ class LaunchPlanner:
                 served_model_name=plans[0].served_model_name,
                 containers=containers, routes={a: u for p in plans for a, u in p.routes.items()},
                 route_models={a: m for p in plans for a, m in p.route_models.items()},
+                route_media={a: m for p in plans for a, m in p.route_media.items()},
                 start_order=[[c.name for c in containers]], wave_delays_s=[0.0],
                 gpu_memory_utilization=plans[0].gpu_memory_utilization,
                 node_utilization={n: u for p in plans for n, u in p.node_utilization.items()},
@@ -214,12 +216,15 @@ class LaunchPlanner:
         # source is free-form recipe metadata: any of it may be missing, null or of another type
         measured = rev.draft.source.get("measured") if isinstance(rev.draft.source, dict) else None
         boot = measured.get("boot") if isinstance(measured, dict) else None
-        limits = startup_limits(adv.env, rt.health_timeout_s, adv.head_start_delay_s,
-                                boot if isinstance(boot, (str, int, float)) else None)
-        notes.append(limits["note"])
+        omni = rev.draft.media is not None
+        limits: dict[str, Any] = {} if omni else startup_limits(
+            adv.env, rt.health_timeout_s, adv.head_start_delay_s,
+            boot if isinstance(boot, (str, int, float)) else None)
+        if limits:
+            notes.append(limits["note"])
         if limits.get("warning"):
             notes.append("WARNING: " + limits["warning"])
-        if gpu_memory_utilization < 0.5:
+        if gpu_memory_utilization < 0.5 and not omni:
             notes.append(f"WARNING: gpu_memory_utilization {gpu_memory_utilization:.2f} is very low — "
                          f"the node reports little total memory, or the reserve is too large")
         for n in rev.required_nodes():
@@ -239,7 +244,13 @@ class LaunchPlanner:
 
         served = rev.profile_name
         sglang = rev.draft.engine == "sglang"
-        if sglang:
+        if omni:
+            base_args = self._omni_args(rev, served)
+            makes = "pictures" if rev.draft.media == "image" else "video"
+            notes.append(f"engine: vLLM-Omni (vllm serve --omni), makes {makes}; experimental in TwinSpark")
+            notes.append(f"expected memory: {gpu_memory_utilization:.0%} of each Spark, checked before the start "
+                         "(vLLM-Omni reserves nothing up front)")
+        elif sglang:
             # master plan §3.1: the second engine. Its own launcher handles two nodes; mods patch vLLM only.
             if adv.mods:
                 raise LaunchError("mods patch vLLM: a profile served by SGLang cannot use them")
@@ -300,7 +311,7 @@ class LaunchPlanner:
             nodes = ["A", "B"] if topo == Topology.REPLICATED else rev.required_nodes()
             for n in nodes:
                 name = f"tsm-{rev.profile_name}-{n.lower()}-{short}"
-                one = ["--tp-size", "1"] if sglang else ["--tensor-parallel-size", "1"]
+                one = [] if omni else ["--tp-size", "1"] if sglang else ["--tensor-parallel-size", "1"]
                 containers.append(make(n, "single", name, serve_args(n) + one,
                                        f"http://{api_host(n)}:{rt.vllm_port}", rdma=False))
             order.append([c.name for c in containers])
@@ -308,7 +319,8 @@ class LaunchPlanner:
             for alias in simple.aliases:
                 routes[alias] = [c.health_url for c in containers if c.health_url]
             if topo == Topology.REPLICATED:
-                notes.append("replicated: two independent copies, gateway round-robins requests")
+                notes.append("replicated: two independent copies, gateway round-robins requests" +
+                             (" (two results at a time; a single one is not faster)" if omni else ""))
         else:
             tp, pp = (1, 2) if topo == Topology.PP2 else (2, 1)
             par = ["--tensor-parallel-size", str(tp), "--pipeline-parallel-size", str(pp)]
@@ -377,6 +389,7 @@ class LaunchPlanner:
             revision_id=rev.revision_id, backend=backend, served_model_name=served,
             containers=containers, routes=routes, start_order=order, wave_delays_s=delays,
             route_models={alias: served for alias in routes},
+            route_media={alias: rev.draft.media for alias in routes} if rev.draft.media else {},
             node_utilization={n: gpu_memory_utilization for n in rev.required_nodes()},
             model_requirements=[{"repo": rev.identity.model_repo,
                                  "revision": rev.identity.model_revision,
@@ -449,6 +462,29 @@ class LaunchPlanner:
         return any(t.startswith("-") and flag_base(t) == name for t in a.extra_vllm_args)
 
     # vLLM's speculative "method" -> SGLang's --speculative-algorithm
+    def _omni_args(self, rev: ProfileRevision, served: str) -> list[str]:
+        """``vllm serve <folder> --omni`` for a diffusion model.
+
+        The model is named by its snapshot folder in the Hugging Face cache, not by ``org/repo --revision``:
+        vLLM-Omni looks for the repository's ``model_index.json`` without the revision to decide whether it is a
+        diffusion model. Offline and staged by commit there is no ``refs/main`` to find it by, so by name it
+        would start as a language model and fail."""
+        ident, adv = rev.identity, rev.draft.advanced
+        repo = "models--" + ident.model_repo.replace("/", "--")
+        argv = ["vllm", "serve", f"{CONTAINER_HF_HOME}/hub/{repo}/snapshots/{ident.model_revision}",
+                "--omni", "--served-model-name", served]
+        # loading and the engine's own warm-up may take as long as TwinSpark waits for /health
+        for name in ("stage-init-timeout", "init-timeout"):
+            if not self._has_flag(rev, name):
+                _flag(argv, name, self.config.runtime.health_timeout_s)
+        if adv.trust_remote_code:
+            _flag(argv, "trust-remote-code", True)
+        if adv.eager_mode:
+            _flag(argv, "enforce-eager", True)
+        for name, value in adv.extra_vllm_flags.items():
+            _flag(argv, name, value)
+        return argv + list(adv.extra_vllm_args)
+
     _SGLANG_SPEC = {"eagle": "EAGLE", "eagle3": "EAGLE3", "mtp": "NEXTN", "deepseek_mtp": "NEXTN",
                     "qwen3_next_mtp": "NEXTN", "glm4_moe_mtp": "NEXTN", "ernie_mtp": "NEXTN", "nextn": "NEXTN",
                     "ngram": "NGRAM"}

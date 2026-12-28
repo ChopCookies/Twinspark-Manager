@@ -465,6 +465,9 @@ function onAct(handlers) {
 }
 
 /* Search/filter state survives navigation without storing recipe data or keys. */
+/** what a diffusion model makes, as a tag ("" for a language model) */
+const MEDIA_LABEL = { image: "makes pictures", video: "makes video" };
+function mediaTag(kind) { return MEDIA_LABEL[kind] ? tag(MEDIA_LABEL[kind], "info") : ""; }
 function libraryToolbar(id, placeholder, options) {
   const state = S.filters[id] || (S.filters[id] = { query: "", filter: "all" });
   return `<div class="library-toolbar card flat">
@@ -596,7 +599,9 @@ function dashboardHtml(st, series, profs, job) {
         <div class="model faint">${esc(det.image || "")}</div></div>
         <div class="kv" style="min-width:260px">
           <b>Serving since</b><span>${esc(ago(act.since))}</span>
-          <b>Context</b><span>${obs.max_model_len ? num(obs.max_model_len) + " tokens" : esc(det.context_length ?? "—")}</span>
+          ${det.media ? `<b>Makes</b><span>${det.media === "image" ? "pictures" : "video"}</span><b>Load time</b><span>${obs.load_seconds ? Math.round(obs.load_seconds) + " s" : "—"}</span></div></div>
+      <div class="row" style="margin-top:14px"><a class="btn primary" href="#/playground">Make ${det.media === "image" ? "a picture" : "a clip"}</a><span class="small muted">Tokens and context do not apply to this model.</span></div>
+    </div>${halvesHtml(st)}` : `<b>Context</b><span>${obs.max_model_len ? num(obs.max_model_len) + " tokens" : esc(det.context_length ?? "—")}</span>
           <b>KV pool</b><span>${kv.kv_cache_tokens ? num(kv.kv_cache_tokens) + " tokens" : "—"}${kv.max_concurrency ? ` <span class="muted">(${num(kv.max_concurrency, 1)}× at ${num(kv.max_concurrency_at_tokens)})</span>` : ""}</span>
           <b>Load time</b><span>${obs.load_seconds ? Math.round(obs.load_seconds) + " s" : "—"}</span>
         </div></div>
@@ -611,7 +616,7 @@ function dashboardHtml(st, series, profs, job) {
         ${m.prefix_hit_rate_pct != null ? tile("Prefix-cache hits", m.prefix_hit_rate_pct, "%", null) : ""}
       </div>
       ${m.ok === false || !st.metrics ? `<p class="small muted" style="margin:10px 0 0">Serving metrics appear after the first scrape (every ${esc(10)} s).</p>` : ""}
-    </div>${halvesHtml(st)}`;
+    </div>${halvesHtml(st)}`}`;
   } else if (st.external) {
     html += kitServingHtml(st.external);
   } else {
@@ -631,7 +636,7 @@ function dashboardHtml(st, series, profs, job) {
   html += `<div class="card"><div class="card-head"><h2>Gateway routes</h2><span class="small muted">OpenAI-compatible endpoint · port 8000 by default</span></div>`;
   html += routes.length ? `<div class="table-wrap"><table><thead><tr><th>Model name</th><th>Status</th><th>Serves</th><th class="num">In flight</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Max len</th></tr></thead><tbody>
     ${routes.map(r => `<tr data-key="route:${esc(r.alias)}"><td class="mono">${esc(r.alias)}</td><td>${tag(r.status, r.status === "serving" ? "good" : r.status === "down" ? "bad" : "warn")}${r.down_reason ? `<div class="sub">${esc(r.down_reason)}</div>` : ""}</td>
-      <td>${esc(r.model || "—")}</td><td class="num">${num(r.inflight)}${r.oldest_inflight_s ? `<div class="sub">longest ${esc(Math.round(r.oldest_inflight_s))} s</div>` : ""}</td><td class="num">${num(r.requests)}</td>
+      <td>${esc(r.model || "—")} ${mediaTag(r.media)}</td><td class="num">${num(r.inflight)}${r.oldest_inflight_s ? `<div class="sub">longest ${esc(Math.round(r.oldest_inflight_s))} s</div>` : ""}</td><td class="num">${num(r.requests)}</td>
       <td class="num">${num(r.errors)}${r.last_error ? `<div class="sub">${esc(r.last_error)}</div>` : ""}</td><td class="num">${num(r.max_model_len)}</td></tr>`).join("")}
     </tbody></table></div>` : empty("No routes", "The gateway returns 404 until a model is activated.");
   html += routingHtml(st.gateway) + `</div>`;
@@ -869,7 +874,7 @@ async function viewProfiles() {
   const item = (p) => {
     const state = p.active ? tag("active", "good") : p.pinned ? tag("pinned " + (p.latest?.label || ""), "info") : tag("draft — not pinned", "warn");
     return `<div class="item ${p.active ? "active" : ""}"><div class="l">
-        <div class="t"><a href="#/profiles/${enc(p.name)}">${esc(p.name)}</a> ${state} ${p.draft_differs ? tag("unpinned edits", "warn") : ""} ${verifTag(p.verification)} ${p.latest?.known_good ? tag("known-good", "good") : ""}</div>
+        <div class="t"><a href="#/profiles/${enc(p.name)}">${esc(p.name)}</a> ${state} ${p.draft_differs ? tag("unpinned edits", "warn") : ""} ${(p.media || []).map(mediaTag).join(" ")} ${verifTag(p.verification)} ${p.latest?.known_good ? tag("known-good", "good") : ""}</div>
         <div class="d mono">${esc(p.model)}${p.secondary_model ? " + " + esc(p.secondary_model) : ""} · ${esc(p.topology)} · ${esc(p.quantization)}${p.mods.length ? " · mods: " + esc(p.mods.join(", ")) : ""}</div>
         ${p.description ? `<div class="d">${esc(p.description)}</div>` : ""}
         ${(p.warnings || []).filter(w => !w.startsWith("not pinned")).map(w => `<div class="d" style="color:var(--warn)">⚠ ${esc(w)}</div>`).join("")}
@@ -918,7 +923,7 @@ async function splitFlow(rows) {
     { id: "node_a", label: "Recipe on node A", type: "select", options: choices },
     { id: "alias_a", label: "Model name for node A", value: "default" },
     { id: "node_b", label: "Recipe on node B", type: "select", options: choices, value: choices[Math.min(1, choices.length - 1)][0] },
-    { id: "alias_b", label: "Model name for node B", value: "secondary" },
+    { id: "alias_b", label: "Model name for node B", value: "secondary", help: "For a picture or video recipe, apps expect image or video here." },
   ], { label: "Combine", intro: "Each node gets its own model, image, settings and API model name. The recipes are copied into this profile; later edits of the originals stay independent.",
     validate: async (values) => {
       if (values.alias_a === values.alias_b) throw new Error("Use different model names for A and B.");
@@ -1083,12 +1088,12 @@ async function profileOverview(name, p, d) {
   html += `<div class="grid cols-2"><div class="card"><h2>What gets served</h2><div class="kv">
     <b>Model</b><span class="mono">${esc(s.model)}${d.identity ? "@" + esc(sha(d.identity.model_revision, 12)) : ""}</span>
     <b>Image</b><span class="mono">${esc(d.identity ? d.identity.image + " @ " + sha(d.identity.image_digest, 12) + " (" + d.identity.image_source + ")" : (d.image_hint || "—"))}</span>
-    <b>Topology</b><span>${esc(s.topology)} · ${esc(d.distributed_backend)} · ${esc(s.quantization)}${d.engine === "sglang" ? " · SGLang" : ""}</span>
-    <b>Context</b><span>${esc(s.context_length)} ${s.context_length === "auto" ? '<span class="muted">(vLLM picks the largest that fits)</span>' : "tokens"}</span>
-    <b>Parallel seqs</b><span>${esc(a.max_num_seqs || s.concurrency)}</span>
+    <b>Topology</b><span>${esc(s.topology)} · ${esc(d.distributed_backend)} · ${esc(s.quantization)}${d.engine === "sglang" ? " · SGLang" : d.media ? " · vLLM-Omni" : ""}</span>
     <b>Model names</b><span>${[s.api_alias, ...(s.extra_aliases || [])].map(x => tag(x, "info")).join(" ")}</span>
+    ${d.media ? `<b>Makes</b><span>${d.media === "image" ? "pictures" : "video"}</span>` : `<b>Context</b><span>${esc(s.context_length)} ${s.context_length === "auto" ? '<span class="muted">(vLLM picks the largest that fits)</span>' : "tokens"}</span>
+    <b>Parallel seqs</b><span>${esc(a.max_num_seqs || s.concurrency)}</span>
     <b>Thinking / tools</b><span>${s.thinking ? "on" : "off"} / ${s.tool_calling ? "on" : "off"} <span class="muted mono">${esc([b.reasoning_parser, b.tool_call_parser].filter(Boolean).join(" · "))}</span></span>
-    <b>KV cache</b><span>${esc(a.kv_dtype || "auto")}${a.block_size ? " · block " + esc(a.block_size) : ""}${a.prefix_cache ? " · prefix cache" : ""}</span>
+    <b>KV cache</b><span>${esc(a.kv_dtype || "auto")}${a.block_size ? " · block " + esc(a.block_size) : ""}${a.prefix_cache ? " · prefix cache" : ""}</span>`}
     ${a.speculative_config ? `<b>Speculative</b><span class="mono">${esc(JSON.stringify(a.speculative_config))}</span>` : ""}
     ${a.mods.length ? `<b>Mods</b><span>${a.mods.map(m => tag(m, "muted")).join(" ")} <a href="#/mods" class="small">manage</a></span>` : ""}
     ${a.extra_models.length ? `<b>Extra models</b><span class="mono">${a.extra_models.map(esc).join("<br>")}</span>` : ""}
@@ -1194,7 +1199,16 @@ function profileSettings(name, p, d) {
   const s = d.simple, a = d.advanced, b = d.behaviour;
   const spec = a.speculative_config || {};
   const f = (id, label, value, help = "", ph = "") => `<label class="field"><span>${esc(label)}</span><input id="q-${id}" value="${esc(value ?? "")}" placeholder="${esc(ph)}"/>${help ? `<span class="help">${esc(help)}</span>` : ""}</label>`;
-  return `<div class="grid cols-2"><div class="card"><div class="card-head"><h2>Quick settings</h2><span class="small muted">edits the working draft · pin afterwards</span></div>
+  const head = `<div class="card-head"><h2>Quick settings</h2><span class="small muted">edits the working draft · pin afterwards</span></div>`;
+  const save = `<div class="row end" style="margin-top:14px"><button class="btn" data-act="quick-save">Save draft</button><button class="btn primary" data-act="quick-save-pin">Save &amp; pin</button></div>`;
+  const quick = d.media ? `<div class="card">${head}
+    <div class="form">
+      ${f("util", "Expected memory", a.gpu_memory_utilization ?? "", "share of a Spark's memory that must be free before the start, 0.1 to 0.9; empty = estimated from the model's size", "auto")}
+      ${f("aliases", "Extra model names", (s.extra_aliases || []).join(", "), `primary: ${s.api_alias}`)}
+    </div>
+    <div class="row" style="margin-top:14px"><label class="check"><input type="checkbox" id="q-eager" ${a.eager_mode ? "checked" : ""}/> eager (no compiled graphs)</label></div>${save}
+    <p class="small muted" style="margin:10px 0 0">Steps, size and guidance of a request that names none are in the full draft under <span class="mono">default-sampling-params</span>.</p></div>`
+  : `<div class="card">${head}
     <div class="form">
       ${f("ctx", "Context length", s.context_length, "tokens, or auto")}
       ${f("seqs", "Parallel sequences", a.max_num_seqs || s.concurrency)}
@@ -1212,9 +1226,10 @@ function profileSettings(name, p, d) {
       <label class="check"><input type="checkbox" id="q-eager" ${a.eager_mode ? "checked" : ""}/> eager (no CUDA graphs)</label>
       <label class="check"><input type="checkbox" id="q-prefix" ${a.prefix_cache ? "checked" : ""}/> prefix cache</label>
     </div>
-    <div class="row end" style="margin-top:14px"><button class="btn" data-act="quick-save">Save draft</button><button class="btn primary" data-act="quick-save-pin">Save &amp; pin</button></div>
+    ${save}
     ${b.manage_thinking_kwarg === false ? `<p class="small muted" style="margin:10px 0 0">This recipe passes its own chat-template kwargs; the thinking switch only changes the label, edit the raw args in JSON for the real toggle.</p>` : ""}
-  </div>
+  </div>`;
+  return `<div class="grid cols-2">${quick}
   <div class="card"><div class="card-head"><h2>Full draft (JSON)</h2><div class="row"><button class="btn sm" data-act="fmt">Format</button><button class="btn sm primary" data-act="json-save">Save draft</button></div></div>
     <textarea id="draft-json" rows="26" spellcheck="false">${esc(JSON.stringify(d, null, 2))}</textarea>
     <p class="small muted" style="margin:8px 0 0">Everything a recipe can express: raw vLLM args, env, mods, extra models, parsers. Host, port and parallel wiring are always set by TwinSpark.</p></div></div>`;
@@ -1264,6 +1279,12 @@ function profileActions(name, p, d) {
   const quick = () => {
     const x = JSON.parse(JSON.stringify(d));
     const v = (id) => $("#q-" + id).value.trim();
+    if (d.media) {                                   // the other fields are a language model's
+      x.advanced.gpu_memory_utilization = v("util") && v("util") !== "auto" ? parseFloat(v("util")) : null;
+      x.simple.extra_aliases = v("aliases") ? v("aliases").split(",").map(s => s.trim()).filter(Boolean) : [];
+      x.advanced.eager_mode = $("#q-eager").checked;
+      return x;
+    }
     const ctx = v("ctx"); x.simple.context_length = ctx === "auto" ? "auto" : parseInt(ctx, 10);
     const seqs = parseInt(v("seqs"), 10); if (seqs) { x.simple.concurrency = Math.min(seqs, 512); x.advanced.max_num_seqs = seqs; }
     x.advanced.gpu_memory_utilization = v("util") && v("util") !== "auto" ? parseFloat(v("util")) : null;
@@ -1393,7 +1414,7 @@ async function viewIntegrations() {
   const g = S.gen;
   const catalog = await GET("/api/v1/integrations");
   if (!current(g)) return;
-  const aliases = catalog.aliases || [], clients = catalog.clients || [];
+  const aliases = (catalog.aliases || []).filter(a => !a.media), clients = catalog.clients || [];      // these apps talk to a language model
   const state = S.integrations || (S.integrations = {});
   if (!aliases.some(a => a.alias === state.alias)) state.alias = (aliases.find(a => a.status === "serving") || aliases[0])?.alias || "";
   if (!aliases.some(a => a.alias === state.secondaryAlias) || state.secondaryAlias === state.alias) state.secondaryAlias = "";
@@ -1832,7 +1853,7 @@ async function viewCookbook(tab) {
   recipeIndex = new Map(data.recipes.map(r => [r.name, r]));
   let stats = {};
   const card = (r) => r.error ? `<div class="card ${r.needs_twinspark ? "" : "danger"}"><b>${esc(r.title || r.name)}</b> ${r.needs_twinspark ? tag("needs TwinSpark " + r.needs_twinspark, "warn") : ""}<p class="small">${esc(r.error)}</p></div>` : `<div class="card recipe">
-    <div class="row between"><div class="row">${verifTag(r.verification)} ${tag(r.topology, "muted")} ${tag(r.quantization, "muted")} ${tag(r.format, "muted")}${r.catalog === "new" ? " " + tag("new in catalog", "info") : r.catalog === "updated" ? " " + tag("updated in catalog", "info") : ""}</div>${(r.imported_as || []).map(n => `<a href="#/profiles/${enc(n)}">${tag("→ " + n, "good")}</a>`).join(" ")}</div>
+    <div class="row between"><div class="row">${verifTag(r.verification)} ${mediaTag(r.media)} ${tag(r.topology, "muted")} ${tag(r.quantization, "muted")} ${tag(r.format, "muted")}${r.catalog === "new" ? " " + tag("new in catalog", "info") : r.catalog === "updated" ? " " + tag("updated in catalog", "info") : ""}</div>${(r.imported_as || []).map(n => `<a href="#/profiles/${enc(n)}">${tag("→ " + n, "good")}</a>`).join(" ")}</div>
     <h2 style="margin:10px 0 4px">${esc(r.title)}</h2><div class="mono small muted">${esc(r.model)}</div>
     <p class="small" style="color:var(--ink-2)">${esc(r.description)}</p>
     ${Object.keys(r.measured || {}).length ? `<div class="measured">${Object.entries(r.measured).slice(0, 5).map(([k, v]) => tag(`${k.replace(/_/g, " ")}: ${v}`, "muted")).join("")}</div>` : ""}
@@ -1844,9 +1865,9 @@ async function viewCookbook(tab) {
     <div class="row end" style="margin-top:12px">${webUrl(r.url) ? `<a class="btn sm ghost" href="${esc(r.url)}" target="_blank" rel="noopener">Source</a>` : ""}<button class="btn sm" data-act="details" data-name="${esc(r.name)}">Details</button><button class="btn sm primary" data-act="import" data-name="${esc(r.name)}" data-suggest="${esc((r.imported_as || []).length ? r.name + "-2" : r.name)}">Import</button></div></div>`;
   if (!render(g, `<div class="view">${head}
     ${catalogLine(data.catalog)}
-    ${libraryToolbar("recipes", "Search model, recipe or quantization…", [["all", "All topologies"], ...[...new Set(data.recipes.map(r => r.topology).filter(Boolean))].sort().map(t => [t, t])])}
+    ${libraryToolbar("recipes", "Search model, recipe or quantization…", [["all", "All recipes"], ["text", "Language models"], ["image", "Pictures"], ["video", "Video"], ...[...new Set(data.recipes.map(r => r.topology).filter(Boolean))].sort().map(t => [t, t])])}
     <div class="grid cols-2" id="recipes-items"></div></div>`)) return;
-  bindLibrary("recipes", data.recipes, card, (r, filter) => filter === "all" || r.topology === filter, empty("No recipes available"));
+  bindLibrary("recipes", data.recipes, card, (r, filter) => filter === "all" || r.topology === filter || (r.media || "text") === filter, empty("No recipes available"));
   if (data.community?.enabled) {
     // totals come from the community server; the cards show them once they arrive (cached 30 min on node A)
     GET("/api/v1/cookbook/community-stats").then(st => {

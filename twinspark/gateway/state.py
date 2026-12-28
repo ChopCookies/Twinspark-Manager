@@ -35,7 +35,7 @@ from .gateway import Gateway, RouteState
 FORMAT = "twinspark-gateway/1"
 log = logging.getLogger("twinspark.gateway.state")
 _ROUTE_FIELDS = ("backends", "served_model", "revision_id", "max_model_len", "draining", "down_reason",
-                 "retry_after", "backend_nodes", "keyless")
+                 "retry_after", "backend_nodes", "keyless", "media")
 
 
 def export_state(gw: Gateway, version: int) -> dict[str, Any]:
@@ -63,6 +63,7 @@ def apply_state(gw: Gateway, doc: dict[str, Any]) -> None:
         st.down_reason, st.retry_after = r.get("down_reason"), int(r.get("retry_after") or 10)
         st.backend_nodes = dict(r.get("backend_nodes") or {})
         st.keyless = bool(r.get("keyless"))
+        st.media = r.get("media") if r.get("media") in ("image", "video") else None
         routes[alias] = st
     keys = [k for k in doc.get("keys") or [] if isinstance(k, dict)]
     on_change, gw.on_change = gw.on_change, None

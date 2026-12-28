@@ -6,7 +6,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 JSON_LIMIT = 4 * 1024 ** 2
 UPLOAD_LIMIT = 100 * 1024 ** 2
-UPLOAD_PATHS = ("/api/v1/mods",)
+# mods, and the start pictures of the playground (its gateway app has a lower limit of its own)
+UPLOAD_PATHS = ("/api/v1/mods", "/api/v1/playground/v1/images/edits", "/api/v1/playground/v1/videos")
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
