@@ -10,8 +10,8 @@ Until 0.7 every container ran `vllm serve`. The engine is now a field of the pro
 *Engine*, or `"engine": "sglang"` in the full draft), and the launch planner turns the same settings into
 that engine's flags.
 
-A third engine, `vllm-omni`, serves models that make pictures or video. It has no context, KV cache or tokens, so
-little of this page's first part applies to it: see [Pictures and video](diffusion.md). The image check does.
+A third engine, `vllm-omni`, serves models that make pictures, video or speech. Context and tokens mean nothing there, so
+little of this page's first part applies to it: see [Pictures, video and speech](diffusion.md). The image check does.
 
 ## What an engine provides
 

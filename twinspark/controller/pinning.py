@@ -153,14 +153,16 @@ async def _pin_draft(ctrl: "Controller", draft: ProfileDraft, model_ref=None,
                                                **({"include": draft.advanced.download_include}
                                                   if draft.media is not None else {}))
             sha = resolved["revision"]
-            if (resolved.get("diffusers") is not None) != (draft.media is not None):
-                mismatch = f"{repo} is " + (
-                    "a diffusion model (it makes pictures or video): it needs a profile with engine vllm-omni and "
-                    "media set, like the Cookbook's image and video recipes" if draft.media is None else
-                    "not a diffusion model in the Diffusers layout (it has no model_index.json), which the engine "
-                    "vllm-omni needs")
+            # speech models come in both layouts; whether the engine has this one is asked of the image later
+            diffusers = resolved.get("diffusers") is not None
+            if diffusers and draft.media is None:
+                mismatch = (f"{repo} is a diffusion model (it makes pictures or video): it needs a profile with engine "
+                            "vllm-omni and media set, like the Cookbook's image and video recipes")
+            elif not diffusers and draft.media in ("image", "video"):
+                mismatch = (f"{repo} is not a diffusion model in the Diffusers layout (it has no model_index.json), "
+                            "which the engine vllm-omni needs")
             try:
-                spec = spec_from_resolved(resolved)
+                spec = spec_from_resolved(resolved, draft.media)
                 # the architecture of this commit; the recipe's KV size stays with the recipe's settings
                 ctrl.set_model_spec(repo, spec, sha)
                 notes.append(f"memory spec registered ({(spec.weight_bytes or 0) / 1024**3:.1f} GiB weights)"

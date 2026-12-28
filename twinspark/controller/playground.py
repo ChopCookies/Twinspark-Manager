@@ -7,7 +7,8 @@ to the gateway app in this process. Streams pass through as they come, so the pa
 token and tokens per second as an app would see them.
 
 * Only ``GET /v1/models``, ``POST /v1/chat/completions`` and ``/v1/completions``, and for a model that makes
-  pictures or video ``POST /v1/images/generations``, ``/v1/images/edits`` and ``/v1/videos`` with its jobs.
+  pictures or video ``POST /v1/images/generations``, ``/v1/images/edits`` and ``/v1/videos`` with its jobs,
+  for one that speaks ``POST /v1/audio/speech`` and ``GET /v1/audio/voices``.
 * The management key never reaches a backend, and no app key is used or counted: playground requests do not
   show up in the per-key usage.
 * With ``gateway_mode: standalone`` the request is served by the controller's copy of the routing, not by
@@ -29,7 +30,8 @@ from ..gateway.app import build_gateway_app
 
 PREFIX = "/api/v1/playground"
 _ALLOWED = {("POST", "/v1/chat/completions"), ("POST", "/v1/completions"), ("GET", "/v1/models"),
-            ("POST", "/v1/images/generations"), ("POST", "/v1/images/edits"), ("POST", "/v1/videos")}
+            ("POST", "/v1/images/generations"), ("POST", "/v1/images/edits"), ("POST", "/v1/videos"),
+            ("POST", "/v1/audio/speech"), ("GET", "/v1/audio/voices")}
 _CLIP = re.compile(r"/v1/videos/[A-Za-z0-9_-]{1,100}(/content)?")       # GET: a clip's state, or the clip
 _DROP = {b"authorization", b"x-api-key", b"cookie", b"origin", b"referer"}
 
@@ -60,8 +62,8 @@ class Playground:
         if (scope["method"], path) not in _ALLOWED and not (
                 clip and (scope["method"] == "GET" or (scope["method"] == "DELETE" and not clip.group(1)))):
             await _json(send, 404, {"detail": "the playground offers /v1/models, /v1/chat/completions, "
-                                              "/v1/completions, /v1/images/generations, /v1/images/edits and "
-                                              "/v1/videos"})
+                                              "/v1/completions, /v1/images/generations, /v1/images/edits, "
+                                              "/v1/videos, /v1/audio/speech and /v1/audio/voices"})
             return
         token = self.controller.gateway.internal_token
         headers = [(k, v) for k, v in scope["headers"] if k.lower() not in _DROP]

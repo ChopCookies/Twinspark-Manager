@@ -68,8 +68,8 @@ def resolve_hf_revision(ref: str, token: Optional[str] = None,
     Returns a dict suitable for building a :class:`ModelSpec` and pinning a profile:
     ``{repo, branch, revision, config, weight_bytes}``. Raises ``ValueError`` when
     the repo/branch cannot be resolved. A diffusion model (``model_index.json`` instead of
-    ``config.json``) comes back with that file under ``diffusers`` and ``config`` None; its size counts
-    the files that would be staged with ``include``.
+    ``config.json``) comes back with that file under ``diffusers`` and ``config`` None. With ``include`` (and
+    always for a diffusion model) the size counts the weights that would be staged with it.
     """
     repo, branch = _strip_ref(ref)
     close = client is None
@@ -127,6 +127,13 @@ def resolve_hf_revision(ref: str, token: Optional[str] = None,
             if shards and all(isinstance(s.get("size"), int) and s["size"] > 0 for s in shards):
                 weight_bytes = sum(s["size"] for s in shards)
 
+        if include:                              # parts in folders beside the root checkpoint (a speech decoder)
+            try:
+                staged = select_files([SimpleNamespace(rfilename=s["rfilename"], size=s.get("size")) for s in siblings],
+                                      include)
+                weight_bytes = sum(size for n, size in staged.items() if n.endswith(".safetensors"))
+            except ValueError:
+                pass
         return {"repo": repo, "branch": branch, "revision": sha,
                 "config": config, "weight_bytes": weight_bytes}
     finally:
@@ -154,13 +161,18 @@ def _diffusers_facts(client: httpx.Client, base: str, siblings: list[dict], incl
     return {"diffusers": index if isinstance(index, dict) else {}, "weight_bytes": weight_bytes}
 
 
-def spec_from_resolved(resolved: dict[str, Any]) -> ModelSpec:
-    """Build a planner ModelSpec from :func:`resolve_hf_revision` output."""
+def spec_from_resolved(resolved: dict[str, Any], media: Optional[str] = None) -> ModelSpec:
+    """Build a planner ModelSpec from :func:`resolve_hf_revision` output. ``media``: what the profile makes."""
     if resolved.get("diffusers") is not None:
         # no layers, heads or KV cache to plan with: only the size on disk and the pipeline the image must know
         pipeline = resolved["diffusers"].get("_class_name")
         return ModelSpec(num_params=0, layers=0, num_kv_heads=0, head_dim=0, weight_bytes=resolved.get("weight_bytes"),
                          architectures=(pipeline,) if isinstance(pipeline, str) else ())
+    if media is not None:
+        # a speech model has layers and a KV cache, but the engine sizes them per stage: nothing here to plan with
+        names = (resolved.get("config") or {}).get("architectures")
+        return ModelSpec(num_params=0, layers=0, num_kv_heads=0, head_dim=0, weight_bytes=resolved.get("weight_bytes"),
+                         architectures=tuple(n for n in names if isinstance(n, str)) if isinstance(names, list) else ())
     return make_spec_from_hf(resolved["config"], resolved.get("weight_bytes"))
 
 

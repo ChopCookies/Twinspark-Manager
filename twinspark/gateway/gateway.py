@@ -78,7 +78,7 @@ class RouteState:
     backend_nodes: dict = field(default_factory=dict)              # backend URL -> node (for weights)
     # a kit's server (twinspark.kits): it is not TwinSpark's engine, so it never receives the backend key
     keyless: bool = False
-    # what a diffusion model behind this alias makes ("image" or "video"); None: a language model
+    # what the model behind this alias makes ("image", "video" or "audio"); None: a language model
     media: Optional[str] = None
     _per_backend: dict = field(default_factory=dict, repr=False)   # backend URL -> requests in flight
     _credit: dict = field(default_factory=dict, repr=False)        # smooth weighted round robin
@@ -455,7 +455,7 @@ class Gateway:
         return f"{st.alias!r} is not loaded right now"
 
     def media_routes(self, kind: str, key: Optional[dict[str, Any]] = None) -> list[RouteState]:
-        """The aliases with a model that makes ``kind`` ("image" or "video") and that ``key`` may use."""
+        """The aliases with a model that makes ``kind`` ("image", "video" or "audio") and that ``key`` may use."""
         return [st for st in self.routes.values()
                 if st.media == kind and st.backends and (key is None or self.allows(key, st.alias))]
 

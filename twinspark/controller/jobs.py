@@ -14,7 +14,7 @@ import httpx
 from .. import kits
 from ..schemas.enums import ActivationStage
 from ..schemas.job import Job, JobStep
-from ..schemas.profile import ProfileRevision
+from ..schemas.profile import MAKES, ProfileRevision
 from . import kits as kit_ctl
 from . import media
 from .agent_client import AgentActionError, AgentClient
@@ -243,7 +243,7 @@ class ActivationCoordinator:
 
     @staticmethod
     def _media_nodes(rev: ProfileRevision) -> set[str]:
-        """The nodes that get a diffusion model: no KV pool, no startup claim."""
+        """The nodes that get a model of vLLM-Omni: no KV pool to plan, no startup claim."""
         return {n for part in rev.parts() if part.draft.media is not None for n in part.required_nodes()}
 
     def _util(self, rev: ProfileRevision, mem_total: Optional[float]) -> float:
@@ -269,7 +269,7 @@ class ActivationCoordinator:
             if part.draft.media is not None:
                 util = self.planner.media_utilization(a.gpu_memory_utilization, getattr(spec, "weight_bytes", None),
                                                       mem_total)
-                notes.append(f"{part.profile_name}: makes {'pictures' if part.draft.media == 'image' else 'video'}; "
+                notes.append(f"{part.profile_name}: makes {MAKES[part.draft.media]}; "
                              f"expects {util:.0%} of the memory")
             elif spec is not None:
                 # the KV size of exactly this setup: never one that another profile of the model measured
@@ -709,7 +709,8 @@ class ActivationCoordinator:
                          for alias, urls in self.plan.routes.items() for url in urls}
             for url, model, kind in sorted(endpoints):
                 if kind:
-                    step.message = f"checking {model}: " + ("one small picture" if kind == "image" else "is it listed")
+                    step.message = f"checking {model}: " + {"image": "one small picture", "audio": "one sentence"}.get(
+                        kind, "is it listed")
                     self.persist(job)
                     out.append(await media.smoke_test(client, url, model, kind, headers))
                     continue

@@ -456,5 +456,7 @@ svg.memtl .min-label { fill:var(--bad); }
 .pg-shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px;margin-top:12px;align-items:start}
 .pg-shot{margin:0;border:1px solid var(--stroke);border-radius:12px;background:var(--panel);overflow:hidden;min-width:0;display:flex;flex-direction:column}
 .pg-shot img,.pg-shot video{display:block;width:100%;height:auto;background:#000}
+.pg-shot audio{display:block;width:calc(100% - 24px);margin:12px 12px 0}
 .pg-shot figcaption{padding:10px 12px;display:grid;gap:6px;font-size:13px;overflow-wrap:anywhere}
 .pg-wait{display:flex;gap:10px;align-items:center;justify-content:center;min-height:180px;background:var(--panel-2);color:var(--ink-2);font-size:13px}
+.pg-wait.short{min-height:72px}

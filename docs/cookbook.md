@@ -199,6 +199,7 @@ through unchanged. The management key never reaches a backend, and playground re
 any app's usage. With `gateway_mode: standalone` the playground is served from the controller's process, so
 a switch does not wait for a playground answer.
 
-With a model that [makes pictures or video](diffusion.md) the same page becomes a small studio: a prompt, a size, an
-optional start picture, and the results to look at and download. It uses `/v1/images/generations`,
-`/v1/images/edits` and `/v1/videos` under the same path and rules.
+With a model that [makes pictures, video or speech](diffusion.md) the same page becomes a small studio: a prompt, a size,
+an optional start picture, or a text, a voice and a style, and the results to look at, listen to and download. It uses
+`/v1/images/generations`, `/v1/images/edits`, `/v1/videos`, `/v1/audio/speech` and `/v1/audio/voices` under the same
+path and rules.

@@ -5,8 +5,8 @@ model name. This page is about who may use it (keys), how the gateway picks a ba
 answers while its model is not loaded, and the process it runs in.
 
 Language models answer the usual text endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/responses`, …).
-Models that make pictures or video answer `/v1/images/generations`, `/v1/images/edits` and `/v1/videos` instead, with
-the same keys and aliases: [Pictures and video](diffusion.md#from-your-apps).
+Models that make pictures, video or speech answer `/v1/images/generations`, `/v1/images/edits`, `/v1/videos` and
+`/v1/audio/speech` instead, with the same keys and aliases: [Pictures, video and speech](diffusion.md#from-your-apps).
 
 ## One key per app
 
@@ -54,7 +54,7 @@ A copy that just refused a connection is tried last for 10 s. `round-robin` rest
 
 ## While the model is not loaded
 
-The Sparks switch models, a picture or video model needs them for itself, or a container crashed: requests for
+The Sparks switch models, a model for pictures, video or speech has them, or a container crashed: requests for
 your language model still arrive, from agents, from friends, from yourself. The gateway knows the aliases of all
 your pinned profiles and answers for them in this order:
 

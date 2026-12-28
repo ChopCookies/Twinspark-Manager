@@ -715,6 +715,20 @@ test("a picture or clip as curl keeps the key out and quotes the prompt", () => 
   assert.match(clip, /-F 'input_reference=@start\.png'/); assert.match(clip, /videos\/<id>\/content -o clip\.mp4/);
 });
 
+test("a speech model is asked for sound, with a voice and a style only when chosen", () => {
+  const c = client();
+  const ask = (st) => JSON.parse(c.run(`JSON.stringify(playgroundMediaRequest('audio', 'speech', ${JSON.stringify(st)}))`));
+  assert.deepEqual(ask({ prompt: "Hi", voice: "", language: "", style: "", steps: "4", seed: "1", size: "512x512" }),
+    { path: "/v1/audio/speech", fields: { model: "speech", input: "Hi", response_format: "wav" } });
+  assert.deepEqual(ask({ prompt: "Moin", voice: "ryan", language: "German", style: "calm" }).fields,
+    { model: "speech", input: "Moin", response_format: "wav", voice: "ryan", language: "German", instructions: "calm" });
+  const curl = c.run(`playgroundMediaCurl('http://spark:8000/v1/', 'audio', playgroundMediaRequest('audio', 'speech', {prompt: "it's six"}))`);
+  assert.match(curl, /^curl http:\/\/spark:8000\/v1\/audio\/speech/); assert.match(curl, /it'\\''s six/); assert.match(curl, /-o speech\.wav$/);
+  const html = c.run(`playgroundResultHtml({kind: 'audio', state: 'done', url: 'blob:x', prompt: '<i>', alias: 'speech · ryan', seconds: 2}, 0)`);
+  assert.match(html, /<audio src="blob:x" controls>/); assert.match(html, /&lt;i&gt;/); assert.doesNotMatch(html, /start picture/);
+  assert.match(c.run("mediaTag('audio')"), /makes speech/); assert.equal(c.run("mediaTag('scent')"), "");
+});
+
 test("the playground's results are escaped, and clips in the making are found again after a reload", () => {
   const c = client();
   const html = c.run(`playgroundResultHtml({kind: 'image', state: 'done', url: 'blob:x', prompt: '<b>"hi"</b>', alias: '<a>', seconds: 9.5}, 0)`);

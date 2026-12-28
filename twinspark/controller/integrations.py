@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
+from ..schemas.profile import MAKES
 from . import kits as kit_ctl
 
 CLIENTS = [
@@ -152,7 +153,7 @@ def select_alias(ctrl, alias: str) -> dict:
     if item.get("ambiguous"):
         raise ValueError("multiple planned recipes use this alias — give them distinct aliases or activate one")
     if item.get("media"):
-        raise ValueError(f"{alias!r} makes {'pictures' if item['media'] == 'image' else 'video'}, not text: apps and "
+        raise ValueError(f"{alias!r} makes {MAKES[item['media']]}, not text: apps and "
                          "agents need a language model's alias (docs/diffusion.md shows how to use this one)")
     return item
 

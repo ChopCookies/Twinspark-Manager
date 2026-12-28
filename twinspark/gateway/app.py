@@ -20,13 +20,15 @@ from .gateway import Gateway, RouteState
 # Endpoints forwarded to vLLM. /v1/models is answered by the gateway itself.
 _FORWARDED = {"chat/completions", "completions", "embeddings", "responses", "rerank",
               "score", "tokenize", "detokenize", "classify", "pooling"}
-# Endpoints of diffusion models (engine vllm-omni) and what they make. Making a clip takes minutes, so
+# Endpoints of the other models (engine vllm-omni) and what they make. Making a clip takes minutes, so
 # POST /v1/videos answers at once with a job; the clip is asked for and fetched under /v1/videos/{id}.
-_MEDIA = {"images/generations": "image", "images/edits": "image", "videos": "video"}
+_MEDIA = {"images/generations": "image", "images/edits": "image", "videos": "video", "audio/speech": "audio"}
 _MULTIPART = {"images/edits", "videos"}
-_MADE = {"image": "pictures", "video": "video"}
+_MADE = {"image": "pictures", "video": "video", "audio": "speech"}
+_ASK_AT = {"image": "/v1/images/generations or /v1/images/edits", "video": "/v1/videos", "audio": "/v1/audio/speech"}
 # Fields that make the engine open a file or fetch another model by path or name: a client has no say in that.
 _REFUSED_FIELDS = ("lora", "frame_interpolation_model_path")
+_SAMPLE_FIELDS = ("ref_audio", "ref_audio_2")
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 _HOP_BY_HOP = {"content-length", "transfer-encoding", "connection", "keep-alive",
                "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade"}
@@ -77,9 +79,22 @@ def _wrong_kind(st: RouteState, kind: str | None) -> JSONResponse:
     if st.media is None:
         does = "answers with text; it does not make " + _MADE[kind or "image"]
     else:
-        does = f"makes {_MADE[st.media]}: use " + ("/v1/images/generations or /v1/images/edits" if st.media == "image"
-                                                    else "/v1/videos")
+        does = f"makes {_MADE[st.media]}: use {_ASK_AT[st.media]}"
     return _error(400, f"{st.alias!r} {does}", "wrong_model_kind", param="model")
+
+
+def _refused_field(body: dict, given: set[str]) -> str | None:
+    """The first field of a media request that would make the engine open a file or an address of the client's
+    choice. A voice sample may come along in the request itself (``data:``), never as a path or a URL."""
+    for f in _REFUSED_FIELDS:
+        if f in given:
+            return f
+    for f in _SAMPLE_FIELDS:
+        v = body.get(f)
+        if v is not None and not all(isinstance(x, str) and x.startswith("data:")
+                                     for x in (v if isinstance(v, list) else [v])):
+            return f
+    return None
 
 
 def _wants_prose(body: dict) -> bool:
@@ -210,9 +225,10 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
                 return _error(400, "request body must be a JSON object", "invalid_request_error")
             model = body.get("model")
             given = {k for k, v in body.items() if v is not None}
-        if kind and (refused := [f for f in _REFUSED_FIELDS if f in given]):
-            return _error(400, f"{refused[0]!r} is not accepted through the gateway", "invalid_request_error",
-                          param=refused[0])
+        if kind and (refused := _refused_field(body, given)):
+            return _error(400, f"{refused!r} is not accepted through the gateway"
+                          + (" as a path or an address: send the sample itself as data:audio/…;base64,…"
+                             if refused in _SAMPLE_FIELDS else ""), "invalid_request_error", param=refused)
         if model is not None and (not isinstance(model, str) or not model.strip()):
             return _error(400, "model must be a non-empty string", "invalid_request_error", param="model")
 
@@ -418,6 +434,27 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
         return _error(404, "video not found: it was made by a model that is no longer running, or it was deleted",
                       "not_found")
 
+    async def voices(request: Request):
+        """The voices of the speech model: of ``?model=``, else of the one the key may use."""
+        key = gateway.authenticate(request.headers.get("authorization"))
+        if key is None:
+            return _error(401, "invalid api key", "invalid_api_key")
+        wanted, failure = request.query_params.get("model"), None
+        for st in gateway.media_routes("audio", key):
+            for backend in list(st.backends) if wanted in (None, "", st.alias) else ():
+                tok = st.acquire()
+                st.requests -= 1                 # not a request to the model either
+                try:
+                    answer = await _relay(st, tok, backend, "GET", "/v1/audio/voices")
+                except httpx.HTTPError as exc:
+                    failure = exc
+                    continue
+                if answer is not None:
+                    return answer
+        if failure is not None:
+            return _error(502, f"backend request failed: {type(failure).__name__}", "backend_error")
+        return _error(404, "no model that makes speech is running", "model_not_found")
+
     async def _relay(st: RouteState, tok: int, backend: str, method: str, path: str) -> Response | None:
         """One request to one backend, streamed back; None when it answers 404 for a job it does not know."""
         upstream = None
@@ -455,6 +492,7 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
         Route("/v1/models/{model:path}", get_model, methods=["GET"]),
         Route("/v1/videos/{job}", video, methods=["GET", "DELETE"]),
         Route("/v1/videos/{job}/{part}", video, methods=["GET"]),
+        Route("/v1/audio/voices", voices, methods=["GET"]),
         Route("/v1/{path:path}", forward, methods=["POST"]),
         Route("/twinspark/status", status, methods=["GET"]),
         Route("/health", health, methods=["GET"]),

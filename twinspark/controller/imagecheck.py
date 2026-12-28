@@ -53,7 +53,7 @@ def requirements(part: Any, argv: list[str], spec: Any) -> dict[str, Any]:
             "tool_parser": b.tool_call_parser if s.tool_calling else None,
             "reasoning_parser": b.reasoning_parser,
             "speculative_method": method,
-            "architectures": architectures}
+            "architectures": architectures, "media": d.media}
 
 
 def compare(caps: dict[str, Any], req: dict[str, Any]) -> list[str]:
@@ -76,6 +76,9 @@ def compare(caps: dict[str, Any], req: dict[str, Any]) -> list[str]:
         problems.append(f"it does not support the speculative method {req['speculative_method']!r} "
                         f"(it has {', '.join(methods[:12])})")
     archs = set(caps.get("architectures") or [])
+    if req.get("media") == "audio":              # speech models are vLLM-Omni's own, or diffusion pipelines
+        own = caps.get("omni_architectures")     # absent in an answer from before TwinSpark asked for it
+        archs = archs | set(own) if own else set()
     if archs and req.get("architectures") and not set(req["architectures"]) & archs:
         problems.append(f"it cannot load the {'pipeline' if caps.get('engine') == 'vllm-omni' else 'architecture'} "
                         + ", ".join(req["architectures"]))

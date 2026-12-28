@@ -205,8 +205,8 @@ tsm setup --root /tmp/stage --yes --no-start           # build a complete instal
   brings new and corrected recipes without an update (hash-checked, never changes your profiles), opt-in
   **community results** (success rate, median tok/s, the settings people changed), and a **playground** with
   time to first token and tok/s. [docs/cookbook.md](docs/cookbook.md) · [performance lab](docs/perf-lab.md)
-- **Pictures and video (experimental):** recipes for Z-Image Turbo, FLUX.2 klein, LTX-2.5 and Wan 2.2 on one Spark,
-  a small studio in the playground, and OpenAI-style image and video endpoints under the same keys.
+- **Pictures, video and speech (experimental):** recipes for Z-Image Turbo, FLUX.2 klein, LTX-2.5, Wan 2.2 and
+  Qwen3-TTS on one Spark, a small studio in the playground, and OpenAI-style endpoints under the same keys.
   [docs/diffusion.md](docs/diffusion.md)
 - **Engines:** vLLM and **SGLang**, with an image check before a switch that refuses an image that cannot
   serve the profile. [docs/engines.md](docs/engines.md)

@@ -126,11 +126,16 @@ def archs():
     from vllm_omni.diffusion.registry import DiffusionModelRegistry
     return sorted(DiffusionModelRegistry.get_supported_archs())
 attempt("architectures", archs)
+def omni_archs():
+    from vllm_omni.model_executor.models.registry import OmniModelRegistry
+    return sorted(OmniModelRegistry.get_supported_archs())
+attempt("omni_architectures", omni_archs)
 print("TWINSPARK-PROBE " + json.dumps(out))
 '''
 
 SCRIPTS = {"vllm": VLLM, "sglang": SGLANG, "vllm-omni": OMNI}
-_LISTS = ("flags", "tool_parsers", "reasoning_parsers", "speculative_methods", "architectures")
+_LISTS = ("flags", "tool_parsers", "reasoning_parsers", "speculative_methods", "architectures",
+          "omni_architectures")
 
 
 def parse(output: str) -> dict[str, Any]:

@@ -166,6 +166,28 @@
       "verification": "experimental"
     },
     {
+      "default_mode": "standard",
+      "engine": "vllm-omni",
+      "files": [
+        {
+          "path": "twinspark/cookbook/recipes/qwen3-tts-1.7b.json",
+          "sha256": "bd8eabe0149e4e56c7e5c27a5f07742f55f4ef1b71f14e1b7d23be6a9213978b",
+          "size": 3288
+        }
+      ],
+      "min_twinspark": "0.9.0",
+      "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+      "modes": [
+        "standard",
+        "graphs",
+        "both-sparks"
+      ],
+      "name": "qwen3-tts-1.7b",
+      "title": "Qwen3-TTS 1.7B — speech from text",
+      "topology": "single-a",
+      "verification": "experimental"
+    },
+    {
       "default_mode": "vision",
       "engine": "vllm",
       "files": [

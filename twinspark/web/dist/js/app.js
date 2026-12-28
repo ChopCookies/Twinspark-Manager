@@ -466,8 +466,8 @@ function onAct(handlers) {
 
 /* Search/filter state survives navigation without storing recipe data or keys. */
 /** what a diffusion model makes, as a tag ("" for a language model) */
-const MEDIA_LABEL = { image: "makes pictures", video: "makes video" };
-function mediaTag(kind) { return MEDIA_LABEL[kind] ? tag(MEDIA_LABEL[kind], "info") : ""; }
+const MEDIA_MAKES = { image: "pictures", video: "video", audio: "speech" }, MEDIA_GO = { image: "Make a picture", video: "Make a clip", audio: "Let it speak" };
+function mediaTag(kind) { return MEDIA_MAKES[kind] ? tag("makes " + MEDIA_MAKES[kind], "info") : ""; }
 function libraryToolbar(id, placeholder, options) {
   const state = S.filters[id] || (S.filters[id] = { query: "", filter: "all" });
   return `<div class="library-toolbar card flat">
@@ -599,8 +599,8 @@ function dashboardHtml(st, series, profs, job) {
         <div class="model faint">${esc(det.image || "")}</div></div>
         <div class="kv" style="min-width:260px">
           <b>Serving since</b><span>${esc(ago(act.since))}</span>
-          ${det.media ? `<b>Makes</b><span>${det.media === "image" ? "pictures" : "video"}</span><b>Load time</b><span>${obs.load_seconds ? Math.round(obs.load_seconds) + " s" : "—"}</span></div></div>
-      <div class="row" style="margin-top:14px"><a class="btn primary" href="#/playground">Make ${det.media === "image" ? "a picture" : "a clip"}</a><span class="small muted">Tokens and context do not apply to this model.</span></div>
+          ${det.media ? `<b>Makes</b><span>${esc(MEDIA_MAKES[det.media] || det.media)}</span><b>Load time</b><span>${obs.load_seconds ? Math.round(obs.load_seconds) + " s" : "—"}</span></div></div>
+      <div class="row" style="margin-top:14px"><a class="btn primary" href="#/playground">${esc(MEDIA_GO[det.media] || "Try it")}</a><span class="small muted">Tokens and context do not apply to this model.</span></div>
     </div>${halvesHtml(st)}` : `<b>Context</b><span>${obs.max_model_len ? num(obs.max_model_len) + " tokens" : esc(det.context_length ?? "—")}</span>
           <b>KV pool</b><span>${kv.kv_cache_tokens ? num(kv.kv_cache_tokens) + " tokens" : "—"}${kv.max_concurrency ? ` <span class="muted">(${num(kv.max_concurrency, 1)}× at ${num(kv.max_concurrency_at_tokens)})</span>` : ""}</span>
           <b>Load time</b><span>${obs.load_seconds ? Math.round(obs.load_seconds) + " s" : "—"}</span>
@@ -926,7 +926,7 @@ async function splitFlow(rows) {
     { id: "node_a", label: "Recipe on node A", type: "select", options: choices },
     { id: "alias_a", label: "Model name for node A", value: "default" },
     { id: "node_b", label: "Recipe on node B", type: "select", options: choices, value: choices[Math.min(1, choices.length - 1)][0] },
-    { id: "alias_b", label: "Model name for node B", value: "secondary", help: "For a picture or video recipe, apps expect image or video here." },
+    { id: "alias_b", label: "Model name for node B", value: "secondary", help: "For a picture, video or speech recipe use image, video or speech." },
   ], { label: "Combine", intro: "Each node gets its own model, image, settings and API model name. The recipes are copied into this profile; later edits of the originals stay independent.",
     validate: async (values) => {
       if (values.alias_a === values.alias_b) throw new Error("Use different model names for A and B.");
@@ -1093,7 +1093,7 @@ async function profileOverview(name, p, d) {
     <b>Image</b><span class="mono">${esc(d.identity ? d.identity.image + " @ " + sha(d.identity.image_digest, 12) + " (" + d.identity.image_source + ")" : (d.image_hint || "—"))}</span>
     <b>Topology</b><span>${esc(s.topology)} · ${esc(d.distributed_backend)} · ${esc(s.quantization)}${d.engine === "sglang" ? " · SGLang" : d.media ? " · vLLM-Omni" : ""}</span>
     <b>Model names</b><span>${[s.api_alias, ...(s.extra_aliases || [])].map(x => tag(x, "info")).join(" ")}</span>
-    ${d.media ? `<b>Makes</b><span>${d.media === "image" ? "pictures" : "video"}</span>` : `<b>Context</b><span>${esc(s.context_length)} ${s.context_length === "auto" ? '<span class="muted">(vLLM picks the largest that fits)</span>' : "tokens"}</span>
+    ${d.media ? `<b>Makes</b><span>${esc(MEDIA_MAKES[d.media] || d.media)}</span>` : `<b>Context</b><span>${esc(s.context_length)} ${s.context_length === "auto" ? '<span class="muted">(vLLM picks the largest that fits)</span>' : "tokens"}</span>
     <b>Parallel seqs</b><span>${esc(a.max_num_seqs || s.concurrency)}</span>
     <b>Thinking / tools</b><span>${s.thinking ? "on" : "off"} / ${s.tool_calling ? "on" : "off"} <span class="muted mono">${esc([b.reasoning_parser, b.tool_call_parser].filter(Boolean).join(" · "))}</span></span>
     <b>KV cache</b><span>${esc(a.kv_dtype || "auto")}${a.block_size ? " · block " + esc(a.block_size) : ""}${a.prefix_cache ? " · prefix cache" : ""}</span>`}
@@ -1210,7 +1210,7 @@ function profileSettings(name, p, d) {
       ${f("aliases", "Extra model names", (s.extra_aliases || []).join(", "), `primary: ${s.api_alias}`)}
     </div>
     <div class="row" style="margin-top:14px"><label class="check"><input type="checkbox" id="q-eager" ${a.eager_mode ? "checked" : ""}/> eager (no compiled graphs)</label></div>${save}
-    <p class="small muted" style="margin:10px 0 0">Steps, size and guidance of a request that names none are in the full draft under <span class="mono">default-sampling-params</span>.</p></div>`
+    <p class="small muted" style="margin:10px 0 0">${d.media === "audio" ? 'Expected memory is only checked before the start. What the engine reserves is set for each of its stages in the full draft under <span class="mono">stage-overrides</span>.' : 'Steps, size and guidance of a request that names none are in the full draft under <span class="mono">default-sampling-params</span>.'}</p></div>`
   : `<div class="card">${head}
     <div class="form">
       ${f("ctx", "Context length", s.context_length, "tokens, or auto")}
@@ -1868,7 +1868,7 @@ async function viewCookbook(tab) {
     <div class="row end" style="margin-top:12px">${webUrl(r.url) ? `<a class="btn sm ghost" href="${esc(r.url)}" target="_blank" rel="noopener">Source</a>` : ""}<button class="btn sm" data-act="details" data-name="${esc(r.name)}">Details</button><button class="btn sm primary" data-act="import" data-name="${esc(r.name)}" data-suggest="${esc((r.imported_as || []).length ? r.name + "-2" : r.name)}">Import</button></div></div>`;
   if (!render(g, `<div class="view">${head}
     ${catalogLine(data.catalog)}
-    ${libraryToolbar("recipes", "Search model, recipe or quantization…", [["all", "All recipes"], ["text", "Language models"], ["image", "Pictures"], ["video", "Video"], ...[...new Set(data.recipes.map(r => r.topology).filter(Boolean))].sort().map(t => [t, t])])}
+    ${libraryToolbar("recipes", "Search model, recipe or quantization…", [["all", "All recipes"], ["text", "Language models"], ["image", "Pictures"], ["video", "Video"], ["audio", "Speech"], ...[...new Set(data.recipes.map(r => r.topology).filter(Boolean))].sort().map(t => [t, t])])}
     <div class="grid cols-2" id="recipes-items"></div></div>`)) return;
   bindLibrary("recipes", data.recipes, card, (r, filter) => filter === "all" || r.topology === filter || (r.media || "text") === filter, empty("No recipes available"));
   if (data.community?.enabled) {

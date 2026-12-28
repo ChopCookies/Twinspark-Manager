@@ -50,7 +50,7 @@ from ..containers import (  # noqa: F401
 )
 from ..schemas.config import ControllerConfig
 from ..schemas.enums import DistributedBackend, Topology
-from ..schemas.profile import ProfileRevision, flag_base
+from ..schemas.profile import MAKES, ProfileRevision, flag_base
 
 _MULTI = (Topology.TP2, Topology.PP2, Topology.TP_EP)
 
@@ -104,7 +104,7 @@ class LaunchPlan(BaseModel):
     containers: list[ContainerSpec]
     routes: dict[str, list[str]]                     # alias -> backend base URLs
     route_models: dict[str, str] = Field(default_factory=dict)
-    route_media: dict[str, str] = Field(default_factory=dict)   # alias -> "image" | "video" (diffusion models only)
+    route_media: dict[str, str] = Field(default_factory=dict)   # alias -> "image" | "video" | "audio"
     node_utilization: dict[str, float] = Field(default_factory=dict)
     model_requirements: list[dict[str, Any]] = Field(default_factory=list)
     start_order: list[list[str]]                     # waves of container names
@@ -246,10 +246,11 @@ class LaunchPlanner:
         sglang = rev.draft.engine == "sglang"
         if omni:
             base_args = self._omni_args(rev, served)
-            makes = "pictures" if rev.draft.media == "image" else "video"
-            notes.append(f"engine: vLLM-Omni (vllm serve --omni), makes {makes}; experimental in TwinSpark")
+            notes.append(f"engine: vLLM-Omni (vllm serve --omni), makes {MAKES[rev.draft.media]}; experimental in "
+                         "TwinSpark")
             notes.append(f"expected memory: {gpu_memory_utilization:.0%} of each Spark, checked before the start "
-                         "(vLLM-Omni reserves nothing up front)")
+                         + ("(what the engine reserves is set per stage in --stage-overrides)"
+                            if rev.draft.media == "audio" else "(vLLM-Omni reserves nothing up front)"))
         elif sglang:
             # master plan §3.1: the second engine. Its own launcher handles two nodes; mods patch vLLM only.
             if adv.mods:
@@ -463,7 +464,7 @@ class LaunchPlanner:
 
     # vLLM's speculative "method" -> SGLang's --speculative-algorithm
     def _omni_args(self, rev: ProfileRevision, served: str) -> list[str]:
-        """``vllm serve <folder> --omni`` for a diffusion model.
+        """``vllm serve <folder> --omni`` for a model that makes pictures, video or speech.
 
         The model is named by its snapshot folder in the Hugging Face cache, not by ``org/repo --revision``:
         vLLM-Omni looks for the repository's ``model_index.json`` without the revision to decide whether it is a

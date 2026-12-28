@@ -49,7 +49,7 @@ nav:
       - Recipe and split-model workflow: recipe-workflow.md
       - Automatic imports and source updates: recipe-automation.md
       - Memory planning: memory-planning.md
-      - Pictures and video: diffusion.md
+      - Pictures, video and speech: diffusion.md
       - Engines (vLLM, SGLang): engines.md
       - "Kits: other people's set-ups (Mia's AI Lab)": kits.md
   - Measuring:

@@ -1,0 +1,82 @@
+{
+  "name": "qwen3-tts-1.7b",
+  "description": "Speech from text with Qwen3-TTS 1.7B CustomVoice, on one Spark. Nine voices, ten languages including German and English, and a style in your own words. Small: about 4 GiB of model files.",
+  "tags": [
+    "audio",
+    "speech",
+    "text-to-speech"
+  ],
+  "engine": "vllm-omni",
+  "media": "audio",
+  "simple": {
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "quantization": "bf16",
+    "topology": "single-a",
+    "api_alias": "speech"
+  },
+  "advanced": {
+    "gpu_memory_utilization": 0.25,
+    "eager_mode": true,
+    "download_include": [
+      "speech_tokenizer/*"
+    ],
+    "extra_vllm_flags": {
+      "stage-overrides": {
+        "0": {
+          "gpu_memory_utilization": 0.1
+        },
+        "1": {
+          "gpu_memory_utilization": 0.1
+        }
+      }
+    }
+  },
+  "distributed_backend": "mp",
+  "verification": "experimental",
+  "image_hint": "vllm/vllm-omni:v0.34.0",
+  "default_mode": "standard",
+  "modes": {
+    "standard": {
+      "title": "One Spark",
+      "description": "The model as published, on Spark A.",
+      "patch": {},
+      "measured": {}
+    },
+    "graphs": {
+      "title": "Compiled graphs",
+      "description": "Without eager mode, as vLLM-Omni ships it: should start speaking sooner, but takes longer to load. Untried on a Spark.",
+      "patch": {
+        "advanced": {
+          "eager_mode": false
+        }
+      },
+      "measured": {}
+    },
+    "both-sparks": {
+      "title": "A copy on each Spark",
+      "description": "The same model on both Sparks: two sentences at the same time. A single one is not faster.",
+      "patch": {
+        "simple": {
+          "topology": "replicated"
+        }
+      },
+      "measured": {}
+    }
+  },
+  "source": {
+    "min_twinspark": "0.9.0",
+    "title": "Qwen3-TTS 1.7B — speech from text",
+    "url": "https://github.com/vllm-project/vllm-omni/blob/v0.34.0/recipes/Qwen/Qwen3-TTS.md",
+    "author": "vLLM-Omni project (Apache-2.0); settings for the Spark by the TwinSpark maintainers",
+    "requirements": [
+      "The official vLLM-Omni image vllm/vllm-omni:v0.34.0 for ARM (about 13.5 GB to download), pulled on the first activation.",
+      "Weights Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice (Apache-2.0), about 4.2 GiB per Spark that runs it."
+    ],
+    "notes": [
+      "Not yet run on a DGX Spark by the TwinSpark maintainers. Checked without one: vLLM-Omni 0.34 turns this command into the two stages below, and its own speech endpoint was used through TwinSpark's gateway with a stand-in for the model.",
+      "The engine runs two stages, one that thinks up the speech and one that turns it into sound. Upstream gives each 30% of the GPU's memory; on a Spark that would be 73 GiB for a 4 GiB model, so this recipe gives each 10% (12 GiB). If the start fails for lack of memory, raise both numbers in --stage-overrides.",
+      "Voices: aiden, dylan, eric, ono_anna, ryan, serena, sohee, uncle_fu, vivian. Every voice speaks every language; the authors recommend each one's native language (aiden and ryan are the English ones, none is German).",
+      "Starting it stops the model that is running, as every activation does. To keep a language model beside it, put the two in one split profile (docs/diffusion.md)."
+    ]
+  }
+}
