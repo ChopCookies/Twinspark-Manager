@@ -30,6 +30,8 @@ KEEP_DAYS = 90
 _NAME_RE = re.compile(r"^[\w .@()+:/-]{1,64}$")
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,62}$")
 PREFIX = "tsk_"
+# what a request gets while its model is not loaded: a 503 a program can handle, or a sentence in the chat
+BUSY_REPLIES = ("error", "message")
 
 
 def digest(token: str) -> str:
@@ -42,7 +44,8 @@ def public(rec: dict[str, Any], now: Optional[float] = None) -> dict[str, Any]:
     state = "revoked" if rec.get("revoked_at") else (
         "expired" if rec.get("expires_at") and rec["expires_at"] <= now else "active")
     return {k: rec.get(k) for k in ("id", "name", "app", "prefix", "aliases", "created_at", "expires_at",
-                                     "revoked_at", "last_used_at", "migrated")} | {"state": state}
+                                     "revoked_at", "last_used_at", "migrated")} | {
+        "state": state, "busy_reply": rec.get("busy_reply") or "error"}
 
 
 class KeyStore:
@@ -77,7 +80,7 @@ class KeyStore:
             return True
 
     def create(self, name: str, *, aliases: Optional[list[str]] = None, expires_in_days: Optional[int] = None,
-               app: Optional[str] = None) -> tuple[str, dict[str, Any]]:
+               app: Optional[str] = None, busy_reply: str = "error") -> tuple[str, dict[str, Any]]:
         """A new key: ``(token, record)``. The token is returned only here."""
         if not _NAME_RE.match(name or ""):
             raise ValueError("key name: 1-64 letters, digits, spaces and . _ @ ( ) + : / -")
@@ -86,6 +89,8 @@ class KeyStore:
             raise ValueError("aliases: letters, digits and . _ : - (up to 63)")
         if expires_in_days is not None and not 1 <= expires_in_days <= 3650:
             raise ValueError("expires_in_days must be between 1 and 3650")
+        if busy_reply not in BUSY_REPLIES:
+            raise ValueError("busy_reply is 'error' or 'message'")
         with self._lock:
             records = self.records()
             if len([r for r in records if not r.get("revoked_at")]) >= 200:
@@ -96,9 +101,21 @@ class KeyStore:
                    "app": (app or None) and str(app)[:40], "prefix": token[:10], "sha256": digest(token),
                    "aliases": aliases, "created_at": now,
                    "expires_at": now + expires_in_days * 86400 if expires_in_days else None,
-                   "revoked_at": None, "last_used_at": None}
+                   "revoked_at": None, "last_used_at": None, "busy_reply": busy_reply}
             self._save(records + [rec])
             return token, rec
+
+    def set_busy_reply(self, key_id: str, busy_reply: str) -> dict[str, Any]:
+        if busy_reply not in BUSY_REPLIES:
+            raise ValueError("busy_reply is 'error' or 'message'")
+        with self._lock:
+            records = self.records()
+            for r in records:
+                if r["id"] == key_id:
+                    r["busy_reply"] = busy_reply
+                    self._save(records)
+                    return r
+            raise KeyError(key_id)
 
     def revoke(self, key_id: str) -> dict[str, Any]:
         with self._lock:

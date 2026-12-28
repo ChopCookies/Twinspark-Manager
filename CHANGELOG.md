@@ -22,6 +22,12 @@
   them and treats them like running requests.
 - **The playground becomes a small studio** for these models: prompt, size, length, a start picture, results to look at
   and download, and a picture can be carried over as the start of a clip.
+- **Requests for a model that is not loaded get a proper answer** (all models, not only these). So far an alias answered
+  `404 unknown model` once another model had taken its place. Now programs get `503` with `Retry-After` and a sentence
+  that says what the Sparks do; keys of chat apps can be set to `message`, and people read that sentence, or your own
+  text, in the chat (`tsm keys busy`, `tsm gateway set --busy-message`, *Keys & usage*, *Routing…*).
+- **A fallback answers the whole time another model runs**, not only during the switch.
+  [While the model is not loaded](docs/gateway.md#while-the-model-is-not-loaded)
 - Not in this version: a queue that hands the Sparks from a language model to a picture or video model and back.
 - [Pictures and video](docs/diffusion.md)
 

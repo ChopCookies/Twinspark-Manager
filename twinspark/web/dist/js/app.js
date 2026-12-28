@@ -638,7 +638,7 @@ function dashboardHtml(st, series, profs, job) {
     ${routes.map(r => `<tr data-key="route:${esc(r.alias)}"><td class="mono">${esc(r.alias)}</td><td>${tag(r.status, r.status === "serving" ? "good" : r.status === "down" ? "bad" : "warn")}${r.down_reason ? `<div class="sub">${esc(r.down_reason)}</div>` : ""}</td>
       <td>${esc(r.model || "—")} ${mediaTag(r.media)}</td><td class="num">${num(r.inflight)}${r.oldest_inflight_s ? `<div class="sub">longest ${esc(Math.round(r.oldest_inflight_s))} s</div>` : ""}</td><td class="num">${num(r.requests)}</td>
       <td class="num">${num(r.errors)}${r.last_error ? `<div class="sub">${esc(r.last_error)}</div>` : ""}</td><td class="num">${num(r.max_model_len)}</td></tr>`).join("")}
-    </tbody></table></div>` : empty("No routes", "The gateway returns 404 until a model is activated.");
+    </tbody></table></div>` : empty("No routes", "Requests get no answer from a model until one is activated.");
   html += routingHtml(st.gateway) + `</div>`;
   if (st.staging && st.staging.length) html += `<div class="callout info">Staging weights in the background: ${st.staging.map(s => `<span class="mono">${esc(s)}</span>`).join(", ")} — <a href="#/jobs">jobs</a></div>`;
   return html + `</div>`;
@@ -648,7 +648,7 @@ function routingHtml(g) {
   if (!g) return "";
   const w = Object.entries(g.weights || {}).map(([n, v]) => `node ${n} × ${v}`).join(", ");
   const fb = Object.entries(g.fallbacks || {}).map(([a, f]) => `${tag(a, "info")} → ${f.alias ? `alias <span class="mono">${esc(f.alias)}</span>` : `<span class="mono">${esc(f.url)}</span> (${esc(f.model)})`}`).join(" · ");
-  return `<div class="row between small" style="margin-top:10px"><span class="muted">Routing: ${esc(g.balance)}${w ? " · " + esc(w) : ""} · session affinity ${g.affinity ? "on" : "off"} · fallback while switching: ${fb || "none (503)"}</span><button class="btn sm" data-act="routing">Routing…</button></div>`;
+  return `<div class="row between small" style="margin-top:10px"><span class="muted">Routing: ${esc(g.balance)}${w ? " · " + esc(w) : ""} · session affinity ${g.affinity ? "on" : "off"} · while a model is not loaded: ${fb || "busy reply"}</span><button class="btn sm" data-act="routing">Routing…</button></div>`;
 }
 async function routingFlow() {
   const v = await GET("/api/v1/gateway"), s = v.settings;
@@ -658,7 +658,8 @@ async function routingFlow() {
     { id: "wa", label: "Share of node A (weight)", value: String((s.weights || {}).A ?? 1) },
     { id: "wb", label: "Share of node B (weight)", value: String((s.weights || {}).B ?? 1) },
     { id: "affinity", label: "Keep a session on one copy (session-id header or prompt_cache_key): its prefix cache stays warm", type: "check", value: s.affinity },
-    { id: "fallbacks", label: "While an alias is switching or down, answer from (one per line)", type: "textarea", rows: 3, value: fbText, placeholder: "default=alias:secondary\ndefault=url:https://api.example.com/v1,model:small-model", help: "Responses from a fallback carry the header X-TwinSpark-Fallback. An external endpoint gets the key set with `tsm gateway fallback-key`, never the cluster's own keys." },
+    { id: "fallbacks", label: "While an alias is switching, down or not loaded, answer from (one per line)", type: "textarea", rows: 3, value: fbText, placeholder: "default=alias:secondary\ndefault=url:https://api.example.com/v1,model:small-model", help: "Responses from a fallback carry the header X-TwinSpark-Fallback. An external endpoint gets the key set with `tsm gateway fallback-key`, never the cluster's own keys." },
+    { id: "busy", label: "Without a fallback, people read this in their chat", type: "textarea", rows: 2, value: s.busy_message || "", placeholder: "The Sparks are running a video model right now, so 'default' is not loaded. Please try again later.", help: "For keys set to “chat message” under Keys & usage; every other key gets an error (503) with Retry-After. Empty: TwinSpark says what the Sparks are doing." },
   ], { label: "Save", wide: true, intro: `<p class="small muted">Applies to the next request; requests in flight keep their backend. Settings from ${esc(v.source)}.</p>`,
     validate: (x) => {
       const weight = (t, n) => { const f = Number(t); if (!isFinite(f) || f < 0 || f > 100) throw new Error(`weight of node ${n}: 0 to 100`); return f; };
@@ -669,6 +670,8 @@ async function routingFlow() {
         fallbacks[m[1]] = m[3] ? { alias: m[3] } : { url: m[4], model: m[5] };
       }
       x.body = { balance: x.balance, affinity: x.affinity, weights: { A: weight(x.wa, "A"), B: weight(x.wb, "B") }, fallbacks };
+      if (x.busy.length > 500) throw new Error("the chat message: 500 characters at most");
+      if (x.busy || s.busy_message) x.body.busy_message = x.busy;
       return true;
     } });
   if (!vals) return;

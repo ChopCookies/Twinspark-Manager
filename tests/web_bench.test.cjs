@@ -145,6 +145,7 @@ test("the dashboard says how requests are routed and what answers while switchin
   assert.match(html, /alias <span class="mono">coder<\/span>/);
   assert.match(html, /\(&lt;m&gt;\)/);
   assert.match(html, /data-act="routing"/);
+  assert.match(p.run(`routingHtml({ balance: "round-robin", affinity: false })`), /while a model is not loaded: busy reply/);
   assert.equal(p.run("routingHtml(undefined)"), "");
 });
 
@@ -157,6 +158,10 @@ test("the keys page shows state and aliases, never more than the prefix", () => 
   assert.match(html, /&lt;laptop&gt;/);
   assert.match(html, /data-act="key-delete" data-id="key-1"/);
   assert.match(html, /tsk_abcdef…/);
+  // what the key gets while its model is not loaded: an error unless people chat with it; a dead key has no button
+  assert.match(html, /error <button[^>]*data-act="key-busy" data-id="default" data-reply="message"/);
+  assert.doesNotMatch(html, /data-act="key-busy" data-id="key-1"/);
+  assert.match(p.run(`busyCell({ id: "k", state: "active", busy_reply: "message" })`), /^chat message <button[^>]*data-reply="error"/);
   const u = p.run(`usageHtml({ names: { "key-1": "laptop" }, rows: [
     { day: "2026-10-18", key_id: "key-1", alias: "coder", requests: 2, prompt_tokens: 100, completion_tokens: 50, estimated_requests: 1 },
     { day: "2026-10-19", key_id: "key-1", alias: "coder", requests: 1, prompt_tokens: 10, completion_tokens: 5, estimated_requests: 0 }] })`);

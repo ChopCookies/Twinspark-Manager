@@ -122,6 +122,7 @@ class Controller:
         if self.keys.migrate(self.gateway.inference_api_key):
             self._audit("system", "keys.migrate", "keys/default", {"from": "inference_api_key"})
         self._publish_keys()
+        self.publish_known_aliases()
         # the recipe catalog (master plan §4.1), cached next to the state database
         from ..cookbook import make_catalog
         cb = config.cookbook
@@ -133,9 +134,33 @@ class Controller:
     def _publish_keys(self) -> None:
         self.gateway.set_keys(self.keys.records(), managed=self.keys.managed())
 
+    def publish_known_aliases(self) -> None:
+        """Tell the gateway every alias that some model here answers to, loaded or not: pinned profiles and the
+        kits that served before. A request for one of them is told what the Sparks do instead of 'unknown model'."""
+        known: dict[str, Optional[str]] = dict.fromkeys(self.store.kv_get("kit_aliases") or [])
+        try:
+            profiles = self.list_profiles()
+        except ValueError:                       # a profile written by a newer version must not stop the start
+            log.warning("profiles not readable: the gateway knows only the aliases it routes", exc_info=True)
+            return
+        for p in profiles:
+            rev = p.get_revision("pinned")
+            for part in rev.draft.parts() if rev else []:
+                for alias in part.simple.aliases:
+                    # an alias two profiles share is a chat model's: that is who gets the busy reply
+                    known[alias] = part.media if known.get(alias, part.media) == part.media else None
+        self.gateway.set_known(known)
+
+    def set_key_busy_reply(self, key_id: str, busy_reply: str) -> dict:
+        rec = self.keys.set_busy_reply(key_id, busy_reply)
+        self._publish_keys()
+        self._audit("user", "keys.busy_reply", f"keys/{key_id}", {"name": rec["name"], "busy_reply": busy_reply})
+        return rec
+
     def create_key(self, name: str, *, aliases: Optional[list[str]] = None, expires_in_days: Optional[int] = None,
-                   app: Optional[str] = None) -> tuple[str, dict]:
-        token, rec = self.keys.create(name, aliases=aliases, expires_in_days=expires_in_days, app=app)
+                   app: Optional[str] = None, busy_reply: str = "error") -> tuple[str, dict]:
+        token, rec = self.keys.create(name, aliases=aliases, expires_in_days=expires_in_days, app=app,
+                                      busy_reply=busy_reply)
         self._publish_keys()
         self._audit("user", "keys.create", f"keys/{rec['id']}", {"name": rec["name"], "aliases": rec["aliases"],
                                                                "app": rec["app"], "expires_at": rec["expires_at"]})
@@ -211,6 +236,7 @@ class Controller:
         self.store.save_profile(p)
         self._audit("user", "profile.create", f"profile/{p.name}",
                     {"source": draft.source.get("recipe")} if draft.source else {})
+        self.publish_known_aliases()
         return p
 
     def list_profiles(self) -> list[Profile]:
@@ -228,6 +254,7 @@ class Controller:
             raise BusyError("profile is being activated or prepared right now — wait for the job")
         ok = self.store.delete_profile(name)
         if ok:
+            self.publish_known_aliases()
             self._audit("user", "profile.delete", f"profile/{name}", {})
         return ok
 
@@ -270,12 +297,15 @@ class Controller:
             raise ValueError(f"unknown profile: {draft.name}")
         rev = p.add_revision(draft, self.resolve_identity(draft))
         self.store.save_profile(p)
+        self.publish_known_aliases()
         self._audit("user", "profile.revision", f"profile/{p.name}", {"revision": rev.label})
         return rev
 
     async def pin_profile(self, name: str, **kw) -> dict:
         from .pinning import pin_profile
-        return await pin_profile(self, name, **kw)
+        result = await pin_profile(self, name, **kw)
+        self.publish_known_aliases()
+        return result
 
     def compose_split(self, name: str, node_a: str, node_b: str,
                       alias_a: str, alias_b: str) -> Profile:
@@ -316,6 +346,7 @@ class Controller:
             r.pinned = r.revision_id == rev.revision_id
         p.pinned_revision = rev.revision_id
         self.store.save_profile(p)
+        self.publish_known_aliases()
         return rev
 
     def restore_last_known_good(self, name: str) -> Optional[ProfileRevision]:

@@ -19,6 +19,11 @@ class KeyIn(BaseModel):
     aliases: list[str] = Field(default_factory=list, max_length=32)
     expires_in_days: Optional[int] = Field(None, ge=1, le=3650)
     app: Optional[str] = Field(None, max_length=40)
+    busy_reply: Literal["error", "message"] = "error"
+
+
+class KeyChange(BaseModel):
+    busy_reply: Literal["error", "message"]
 
 
 @router.get("/api/v1/keys")
@@ -30,10 +35,20 @@ def keys(ctrl: Controller = Depends(controller_dep)):
 def create(req: KeyIn, ctrl: Controller = Depends(controller_dep)):
     """The new key, shown this once (only its hash is kept)."""
     try:
-        token, rec = ctrl.create_key(req.name, aliases=req.aliases, expires_in_days=req.expires_in_days, app=req.app)
+        token, rec = ctrl.create_key(req.name, aliases=req.aliases, expires_in_days=req.expires_in_days, app=req.app,
+                                     busy_reply=req.busy_reply)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"key": token, **public(rec)}
+
+
+@router.patch("/api/v1/keys/{key_id}")
+def change(key_id: str, req: KeyChange, ctrl: Controller = Depends(controller_dep)):
+    """What requests with this key get while their model is not loaded; applies to the next request."""
+    try:
+        return public(ctrl.set_key_busy_reply(key_id, req.busy_reply))
+    except KeyError:
+        raise HTTPException(404, "no such key") from None
 
 
 @router.post("/api/v1/keys/{key_id}/revoke")

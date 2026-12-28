@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
+from fastapi import HTTPException
 
 from tests.test_client_hermes import MGMT_KEY, kill_fake_gateways, make_install, needs_posix
 from tests.test_client_validate import BASE, KEY, FakeGateway
@@ -170,6 +171,18 @@ async def test_hermes_on_node_a_uses_the_gateway_as_node_a_reaches_it(tmp_path, 
     assert (await integrations_local.endpoint_for(session, "node-a", "glm")).base_url == "https://10.0.0.5:8443/v1"
     session.node_cfg = {"gateway_port": 8000, "gateway_forward_host": "fd00::5"}
     assert (await integrations_local.endpoint_for(session, "node-a", "glm")).base_url == "http://[fd00::5]:8000/v1"
+
+
+async def test_an_agent_is_never_set_up_with_a_model_that_is_away_or_makes_pictures(tmp_path):
+    session = ClientSession(home=tmp_path / "client")
+
+    async def models():
+        return [{"id": "default", "twinspark": {"status": "idle"}},
+                {"id": "image", "type": "image", "twinspark": {"status": "serving"}}]
+    session.models, session.node_cfg = models, {}
+    for alias in (None, "default", "image"):
+        with pytest.raises(HTTPException, match="serves no model right now"):
+            await integrations_local.endpoint_for(session, "node-a", alias)
 
 
 async def test_hermes_gets_a_key_of_its_own_and_a_new_one_after_a_revoke(tmp_path, monkeypatch):

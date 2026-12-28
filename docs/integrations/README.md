@@ -40,7 +40,7 @@ second, and *Copy as curl* for a request that works.
 |---|---|
 | `401` | the key is wrong, revoked or expired — *Keys & usage* says which |
 | `403` for one alias | the key is limited to other aliases |
-| `503` with `Retry-After` | a switch is running; the app should retry (most do). A fallback alias avoids the pause — [docs/gateway.md](../gateway.md#fallback-while-switching) |
+| `503` with `Retry-After` | the model is not loaded: a switch is running, or a picture or video model has the Sparks. The message says which. A fallback avoids the pause, and people in a chat app can get a readable sentence instead — [docs/gateway.md](../gateway.md#while-the-model-is-not-loaded) |
 | answers cut off, "context length exceeded" | the app assumes a larger context than the profile serves: set it to the profile's context length |
 | tool calls fail | the profile needs tool calling on and a tool-call parser (*Profile → Settings*); *Integrations → Run compatibility check* tests it |
 | a long session gets slower to start each answer | with a copy on each Spark, requests without a session id alternate between them and miss the prefix cache: send a `session-id` header or `prompt_cache_key` ([docs/gateway.md](../gateway.md#picking-a-backend)) |

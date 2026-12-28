@@ -133,6 +133,8 @@ async def handover(ctrl: "Controller", name: str, aliases: Optional[list[str]] =
         if ssd_session_cache is not None:
             rec["ssd_session_cache"] = ssd_session_cache
     ctrl.store.kv_set(kits.STATE_KEY, rec)
+    ctrl.store.kv_set("kit_aliases", sorted({*(ctrl.store.kv_get("kit_aliases") or []), *use}))
+    ctrl.publish_known_aliases()
     for a in use:
         ctrl.gateway.set_route(a, [], kit.served_name, revision_id=f"kit:{kit.name}", keyless=True)
         ctrl.gateway.mark_down(a, f"{kit.title} is starting", retry_after=30)

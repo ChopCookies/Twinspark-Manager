@@ -194,7 +194,8 @@ tsm setup --root /tmp/stage --yes --no-start           # build a complete instal
 - **Stable gateway:** aliases, real SSE streaming, in-flight draining with a choice of what happens to long
   requests. **One key per app** (limited to aliases, expirable, revocable) with tokens per key and day;
   **session affinity** and least-in-flight balancing across replicas; a **fallback** (another alias or an
-  external endpoint) instead of `503` while switching. It runs as **its own service**, so a controller restart
+  external endpoint) or a **busy reply** (an error for agents, a readable sentence for people) while the model is not
+  loaded. It runs as **its own service**, so a controller restart
   or update keeps running streams. [docs/gateway.md](docs/gateway.md)
 - **Measured, not guessed:** a **benchmark runner** (peak throughput and its knee, the most requests that
   meet a latency target, context ladder with retrieval, tool calls) stored per revision and compared; a
@@ -407,7 +408,7 @@ All of it as a site: **[chopcookies.github.io/Twinspark-Manager](https://chopcoo
 - [Validation records and the hardware matrix](docs/validation.md)
 - [Benchmarks: throughput, latency targets, context and quality, compared per revision](docs/benchmarks.md)
 - [Metrics: Prometheus export, Grafana dashboard, 24-hour history](docs/metrics.md)
-- [The gateway: one key per app and usage, routing, fallbacks while switching, its own process](docs/gateway.md)
+- [The gateway: one key per app and usage, routing, fallbacks and busy replies, its own process](docs/gateway.md)
 - [Engines (vLLM, SGLang) and the image check before a switch](docs/engines.md)
 - [Development, testing and the demo harness](docs/development.md)
 - [Security model and known limits](docs/security.md) · [Reporting a vulnerability](SECURITY.md)

@@ -12,12 +12,20 @@ ROUTES.push([/^\/keys$/, () => viewKeys()]);
 const keyState = (s) => tag(s, { active: "good", expired: "warn", revoked: "muted" }[s] || "muted");
 function keyDate(t) { return t ? new Date(t * 1000).toLocaleDateString() : "—"; }
 
+const BUSY_REPLY = { error: "error", message: "chat message" };
+/** what this key's requests get while their model is not loaded; a click switches it */
+function busyCell(k) {
+  const now = k.busy_reply === "message" ? "message" : "error";
+  if (k.state !== "active") return `<span class="muted">${BUSY_REPLY[now]}</span>`;
+  const next = now === "error" ? "message" : "error";
+  return `${BUSY_REPLY[now]} <button class="btn sm" data-act="key-busy" data-id="${esc(k.id)}" data-reply="${next}" title="${next === "message" ? "for an app people chat in: they read a sentence" : "for programs and agents: 503 with Retry-After"}">Change</button>`;
+}
 function keysTable(keys) {
   if (!keys.length) return empty("No keys yet", " — the gateway is open only on a loopback listener without one.");
-  return `<div class="table-wrap"><table><thead><tr><th>Name</th><th>App</th><th>Key</th><th>Aliases</th><th>State</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>
+  return `<div class="table-wrap"><table><thead><tr><th>Name</th><th>App</th><th>Key</th><th>Aliases</th><th>State</th><th title="what a request gets while its model is not loaded, for example because the Sparks make a video">When busy</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>
     ${keys.map(k => `<tr data-key="key:${esc(k.id)}"><td><b>${esc(k.name)}</b>${k.migrated ? `<div class="sub">the key from before 0.7</div>` : ""}</td><td>${esc(k.app || "")}</td>
       <td class="mono">${esc(k.prefix)}…</td><td>${(k.aliases || []).length ? k.aliases.map(a => tag(a, "info")).join(" ") : `<span class="muted">all</span>`}</td>
-      <td>${keyState(k.state)}</td><td class="nowrap">${esc(keyDate(k.created_at))}</td><td class="nowrap">${esc(keyDate(k.expires_at))}</td><td class="nowrap">${esc(ago(k.last_used_at))}</td>
+      <td>${keyState(k.state)}</td><td class="nowrap">${busyCell(k)}</td><td class="nowrap">${esc(keyDate(k.created_at))}</td><td class="nowrap">${esc(keyDate(k.expires_at))}</td><td class="nowrap">${esc(ago(k.last_used_at))}</td>
       <td class="nowrap">${k.state === "active" ? `<button class="btn sm danger" data-act="key-revoke" data-id="${esc(k.id)}" data-name="${esc(k.name)}" data-migrated="${k.migrated ? 1 : ""}">Revoke</button>` : `<button class="btn sm" data-act="key-delete" data-id="${esc(k.id)}">Delete</button>`}</td></tr>`).join("")}
   </tbody></table></div>`;
 }
@@ -50,10 +58,13 @@ async function newKeyFlow() {
     { id: "aliases", label: "Only these aliases (comma-separated; empty = all)", value: "", placeholder: aliases.join(", ") || "default, coder" },
     { id: "days", label: "Expires after (days; empty = never)", value: "" },
     { id: "app", label: "App (optional)", value: "" },
+    { id: "busy", label: "While the model is not loaded (the Sparks make a video, or switch)", type: "select", value: "error",
+      options: [["error", "answer with an error: for agents and programs (Hermes, OpenClaw, scripts)"], ["message", "answer in the chat: for an app people write in"]],
+      help: "An agent takes a chat answer for the model's work and goes on with it, so give agents the error. The sentence people read is set under Dashboard → Routing…" },
   ], { label: "Create",
     validate: (v) => {
       v.body = { name: v.name, aliases: v.aliases ? v.aliases.split(",").map(s => s.trim()).filter(Boolean) : [],
-        expires_in_days: v.days ? Number(v.days) : null, app: v.app || null };
+        expires_in_days: v.days ? Number(v.days) : null, app: v.app || null, busy_reply: v.busy || "error" };
       if (!v.name) throw new Error("give the key a name");
       if (v.days && (!Number.isInteger(v.body.expires_in_days) || v.body.expires_in_days < 1)) throw new Error("expiry: whole days, 1 or more");
       return true;
@@ -85,6 +96,10 @@ async function viewKeys() {
       const warn = el.dataset.migrated ? " This is the key from before 0.7: apps configured with the old inference key stop working." : "";
       if (!await confirmBox(`Revoke ${el.dataset.name}?`, `Requests with this key get 401 from now on; every other key keeps working.${esc(warn)}`, { label: "Revoke", danger: true })) return;
       await POST(`/api/v1/keys/${enc(el.dataset.id)}/revoke`); toast("revoked"); draw();
+    },
+    "key-busy": async (el) => {
+      await api("PATCH", `/api/v1/keys/${enc(el.dataset.id)}`, { busy_reply: el.dataset.reply });
+      toast(el.dataset.reply === "message" ? "people using this key now read a sentence in the chat" : "programs using this key now get an error they can handle", "good"); draw();
     },
     "key-delete": async (el) => { await DEL(`/api/v1/keys/${enc(el.dataset.id)}`); toast("deleted"); draw(); },
     "usage-csv": async () => downloadIntegrationFile({ name: `twinspark-usage-${days}d.csv`, content: await apiText(`/api/v1/usage?days=${days}&format=csv`) }),

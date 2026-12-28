@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
+import time
 
 import anyio
 import httpx
@@ -80,6 +82,32 @@ def _wrong_kind(st: RouteState, kind: str | None) -> JSONResponse:
     return _error(400, f"{st.alias!r} {does}", "wrong_model_kind", param="model")
 
 
+def _wants_prose(body: dict) -> bool:
+    """A sentence is an acceptable answer: a request for JSON would fail on it in a confusing way."""
+    fmt = body.get("response_format")
+    return not isinstance(fmt, dict) or fmt.get("type") in (None, "text")
+
+
+def _busy_chat(alias: str, body: dict, text: str) -> Response:
+    """"Try again later" as an ordinary chat answer, for the keys of apps people talk to. An agent must not get
+    this: it would take the sentence for the model's work and go on with it (keys answer 503 by default)."""
+    base = {"id": "chatcmpl-busy-" + secrets.token_hex(8), "created": int(time.time()), "model": alias}
+    headers = {"X-TwinSpark-Busy": "1"}
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    if not body.get("stream"):
+        return JSONResponse({**base, "object": "chat.completion", "usage": usage, "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}, headers=headers)
+    chunk = {**base, "object": "chat.completion.chunk"}
+    events = [{**chunk, "choices": [{"index": 0, "delta": {"role": "assistant", "content": text},
+                                     "finish_reason": None}]},
+              {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}]
+    options = body.get("stream_options")
+    if isinstance(options, dict) and options.get("include_usage"):
+        events.append({**chunk, "choices": [], "usage": usage})
+    sse = "".join(f"data: {json.dumps(e, separators=(',', ':'))}\n\n" for e in events) + "data: [DONE]\n\n"
+    return Response(sse, media_type="text/event-stream", headers={**headers, "Cache-Control": "no-cache"})
+
+
 def _usage(tail: bytes, events: int) -> tuple[int, int, bool]:
     """Tokens of one response from its ``usage`` (a JSON body, or the last chunk of a stream that asked for
     ``stream_options.include_usage``); otherwise the number of streamed events, marked estimated."""
@@ -122,16 +150,19 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
             return _error(401, "invalid api key", "invalid_api_key")
         return JSONResponse({
             "object": "list",
-            "data": [_model_entry(st) for st in gateway.routes.values()
-                     if (st.backends or st.draining) and gateway.allows(key, st.alias)],
+            "data": [_model_entry(st) for st in [r for r in gateway.routes.values() if r.backends or r.draining]
+                     + gateway.absent_chat() if gateway.allows(key, st.alias)],
         })
 
     async def get_model(request: Request):
         key = gateway.authenticate(request.headers.get("authorization"))
         if key is None:
             return _error(401, "invalid api key", "invalid_api_key")
-        st = gateway.resolve(request.path_params["model"])
-        if st is None or not (st.backends or st.draining) or not gateway.allows(key, st.alias):
+        name = request.path_params["model"]
+        st = gateway.resolve(name)
+        if st is None or not (st.backends or st.draining):
+            st = next((r for r in gateway.absent_chat() if r.alias == name), None)
+        if st is None or not gateway.allows(key, st.alias):
             return _error(404, "unknown model", "model_not_found")
         return JSONResponse(_model_entry(st))
 
@@ -187,24 +218,32 @@ def build_gateway_app(gateway: Gateway, *, max_response_bytes: int | None = None
 
         if kind and model is None:
             # "default" is the chat model's name: without one, the model that makes this is meant
-            st = next(iter(gateway.media_routes(kind, key)), None)
+            st = next(iter(gateway.media_routes(kind, key)), None) or next(
+                (r for a, k in sorted(gateway.known.items())
+                 if k == kind and gateway.allows(key, a) and (r := gateway.absent(a)) is not None), None)
             if st is None:
                 return _error(404, f"no model that makes {_MADE[kind]} is running", "model_not_found")
         else:
-            st = gateway.resolve(model)
+            st = gateway.resolve(model) or gateway.absent(model or "default")
         if st is None:
             return _error(404, f"unknown model/alias: {str(model)[:120]!r}", "model_not_found")
         if not gateway.allows(key, st.alias):
             return _error(403, f"this key may not use {st.alias!r}", "permission_denied")
         target, served, backend_base_headers, fallback = st, st.served_model, gateway.backend_headers(st), None
+        if not st.backends and gateway.known.get(st.alias, kind) != kind:
+            return _wrong_kind(RouteState(st.alias, media=gateway.known[st.alias]), kind)
         if st.draining or not st.backends or st.down_reason:
             fb = gateway.fallback_for(st.alias, kind)
             if fb is None:
-                msg = ("model is down: " + st.down_reason) if st.down_reason else \
-                    "model is switching or not loaded; retry shortly"
-                return _error(503, msg, "twinspark_unavailable",
+                why = gateway.why_unavailable(st)
+                if key.get("busy_reply") == "message" and path == "chat/completions" and _wants_prose(body):
+                    if st.down_reason:           # the reason names addresses and containers: not for a chat
+                        why = f"{st.alias!r} is not working right now"
+                    return _busy_chat(st.alias, body, gateway.settings.get("busy_message") or
+                                      why + ". Please try again later.")
+                return _error(503, why + ". Try again later.", "twinspark_unavailable",
                               headers={"Retry-After": str(st.retry_after)}, state=st.to_payload())
-            # answered elsewhere while this alias switches: the drain does not wait for these requests
+            # answered elsewhere while this alias is away: the drain does not wait for these requests
             target, served, backend_base_headers, fallback = fb
         elif st.media != kind:
             return _wrong_kind(st, kind)

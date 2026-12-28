@@ -12,6 +12,8 @@ def cmd_keys(args, api) -> None:
     action = getattr(args, "keys_cmd", None) or "list"
     if action == "create":
         body = {"name": args.name, "aliases": args.alias or [], "expires_in_days": args.expires, "app": args.app}
+        if args.busy:                                    # an older controller does not know the field
+            body["busy_reply"] = args.busy
         r = api("POST", "/api/v1/keys", json=body)
         if _out(api, r):
             return
@@ -21,6 +23,12 @@ def cmd_keys(args, api) -> None:
               + (f"; expires {time.strftime('%Y-%m-%d', time.localtime(r['expires_at']))}"
                  if r.get("expires_at") else ""),
               file=sys.stderr)
+        return
+    if action == "busy":
+        r = api("PATCH", f"/api/v1/keys/{args.id}", json={"busy_reply": args.reply})
+        if not _out(api, r):
+            print(f"{args.id}: while the model is not loaded it gets " +
+                  ("a chat message" if r["busy_reply"] == "message" else "an error (503) with Retry-After"))
         return
     if action in ("revoke", "delete"):
         r = api("POST", f"/api/v1/keys/{args.id}/revoke") if action == "revoke" else \
@@ -32,8 +40,8 @@ def cmd_keys(args, api) -> None:
     if _out(api, rows):
         return
     _table([[r["id"], r["name"], r.get("app") or "", r["prefix"] + "…", ", ".join(r["aliases"]) or "all",
-             r["state"], _ago(r.get("last_used_at"))] for r in rows],
-           ["id", "name", "app", "key", "aliases", "state", "last used"])
+             r["state"], r.get("busy_reply") or "error", _ago(r.get("last_used_at"))] for r in rows],
+           ["id", "name", "app", "key", "aliases", "state", "when busy", "last used"])
 
 
 def cmd_usage(args, api) -> None:
@@ -76,6 +84,12 @@ def add_parsers(sub, cmd) -> None:
     s.add_argument("--alias", action="append", help="only these aliases (repeatable; default all)")
     s.add_argument("--expires", type=int, metavar="DAYS")
     s.add_argument("--app", help="what uses it (shown in the list)")
+    busy = "while the model is not loaded: an error for programs and agents, or a chat message for people"
+    s.add_argument("--busy", choices=["error", "message"], help=busy + " (default error)")
+    s = ks.add_parser("busy", help=busy)
+    s.set_defaults(fn=cmd_keys)
+    s.add_argument("id")
+    s.add_argument("reply", choices=["error", "message"])
     for action, help_ in (("revoke", "stop a key working (at once)"), ("delete", "remove a revoked or expired key")):
         s = ks.add_parser(action, help=help_)
         s.set_defaults(fn=cmd_keys)

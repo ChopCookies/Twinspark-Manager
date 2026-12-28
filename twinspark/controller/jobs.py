@@ -749,7 +749,8 @@ class ActivationCoordinator:
                                        "max_model_len", job.payload.get("max_model_len")), nodes=node_of,
                                    media=self.plan.route_media.get(alias))
         # Aliases the previous deployment had but this one does not use: reopen them (so they do
-        # not stay "switching" forever) and forget idle ones, so clients get a clean 404.
+        # not stay "switching" forever) and forget idle ones. The gateway still knows them from their
+        # profiles: a client hears that its model is not loaded, not that it does not exist.
         stale = [a for a in self.drained if a not in self.plan.routes]
         for a in stale:
             self.gateway.cancel_drain(a)

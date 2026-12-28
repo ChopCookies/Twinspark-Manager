@@ -271,6 +271,14 @@ class GatewaySettings(BaseModel):
     balance: Literal["least-inflight", "round-robin"] = "least-inflight"
     weights: dict[Literal["A", "B"], float] = Field(default_factory=dict)   # replicated: share per node
     fallbacks: dict[str, FallbackTarget] = Field(default_factory=dict, max_length=32)
+    # what people read in their chat app while the model is not loaded (keys with busy_reply "message");
+    # empty: a sentence that says what the Sparks do instead
+    busy_message: str = Field(default="", max_length=500)
+
+    @field_validator("busy_message")
+    @classmethod
+    def _busy_message(cls, v: str) -> str:
+        return v.strip()
 
     @field_validator("weights")
     @classmethod
