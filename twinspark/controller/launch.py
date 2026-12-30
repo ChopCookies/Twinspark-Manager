@@ -480,9 +480,18 @@ class LaunchPlanner:
                 _flag(argv, name, self.config.runtime.health_timeout_s)
         if adv.trust_remote_code:
             _flag(argv, "trust-remote-code", True)
+        flags = adv.extra_vllm_flags
         if adv.eager_mode:
-            _flag(argv, "enforce-eager", True)
-        for name, value in adv.extra_vllm_flags.items():
+            stages = flags.get("stage-overrides")
+            # Omni 0.34 rejects a global --enforce-eager on multi-stage speech pipelines.
+            # Keep explicit choices per stage and leave the pinned draft untouched.
+            if (rev.draft.media == "audio" and isinstance(stages, dict) and len(stages) > 1
+                    and all(isinstance(s, dict) for s in stages.values())):
+                scoped = {i: {"enforce_eager": True, **stage} for i, stage in stages.items()}
+                flags = {**flags, "stage-overrides": scoped}
+            else:
+                _flag(argv, "enforce-eager", True)
+        for name, value in flags.items():
             _flag(argv, name, value)
         return argv + list(adv.extra_vllm_args)
 

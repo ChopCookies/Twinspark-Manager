@@ -245,7 +245,9 @@ def test_the_recipe_reserves_far_less_than_the_engine_would(controller_config):
         # both stages together stay below what TwinSpark makes sure is free before the start
         assert set(stages) == {"0", "1"}
         assert sum(s["gpu_memory_utilization"] for s in stages.values()) < d.advanced.gpu_memory_utilization
-        assert ("--enforce-eager" in argv) == (mode != "graphs") and "--gpu-memory-utilization" not in argv
+        assert "--enforce-eager" not in argv and "--gpu-memory-utilization" not in argv
+        assert all(s.get("enforce_eager", False) is (mode != "graphs") for s in stages.values())
+        assert all("enforce_eager" not in s for s in d.advanced.extra_vllm_flags["stage-overrides"].values())
         assert plan.route_media == {"speech": "audio"} and any("per stage" in n for n in plan.notes)
         assert plan.model_requirements[0]["include"] == ["speech_tokenizer/*"]
 
