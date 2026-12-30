@@ -30,8 +30,8 @@
       "files": [
         {
           "path": "twinspark/cookbook/recipes/flux2-klein-4b.json",
-          "sha256": "ea2795994fc4d8a346b03a844a7e3adaa73e3cdac48b9a357ffa2139100091bf",
-          "size": 2443
+          "sha256": "2810a90e5fb6b64d78519e974746687b2fdaa2de4d8bc6e47e51c04713c97ee7",
+          "size": 2401
         }
       ],
       "min_twinspark": "0.9.0",
@@ -171,8 +171,8 @@
       "files": [
         {
           "path": "twinspark/cookbook/recipes/qwen3-tts-1.7b.json",
-          "sha256": "bd8eabe0149e4e56c7e5c27a5f07742f55f4ef1b71f14e1b7d23be6a9213978b",
-          "size": 3288
+          "sha256": "5706084952f2565d5e1d972462e429552aae53d684bf3ddedf71157893d403fc",
+          "size": 3276
         }
       ],
       "min_twinspark": "0.9.0",
@@ -289,8 +289,8 @@
       "files": [
         {
           "path": "twinspark/cookbook/recipes/wan2.2-ti2v-5b.json",
-          "sha256": "e2767088a97afbc4e116eb73c5685a2f62cdd6bece436bc572c1a9ae9fe8eee4",
-          "size": 2957
+          "sha256": "4be9034456473c76d3500599b3ce7b29df79093988fa5455bf65739368b98444",
+          "size": 2966
         }
       ],
       "min_twinspark": "0.9.0",
@@ -310,8 +310,8 @@
       "files": [
         {
           "path": "twinspark/cookbook/recipes/z-image-turbo.json",
-          "sha256": "64bc4b34743ee7464abd1342bcb81ca12081f1421b968f62d75e0f536c611fb5",
-          "size": 2779
+          "sha256": "92cddddb8a4f0a0b1080c9bafe2ca766aabb69630218251a7a8647c364c45761",
+          "size": 2849
         }
       ],
       "min_twinspark": "0.9.0",

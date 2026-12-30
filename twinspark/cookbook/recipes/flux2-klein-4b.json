@@ -56,7 +56,7 @@
       "Weights black-forest-labs/FLUX.2-klein-4B (Apache-2.0), about 15 GiB per Spark that runs it."
     ],
     "notes": [
-      "Not yet run on a DGX Spark by the TwinSpark maintainers. Checked without one: vLLM-Omni 0.34 started with this command and rendered through TwinSpark's gateway, on a CPU with a tiny random model of the same kind.",
+      "Tested on one ASUS Ascent GX10 with a GB10. After warm-up a 512x512 picture took 0.80 seconds and a sunset edit took 1.43 seconds through the gateway (docs/diffusion.md).",
       "vLLM-Omni's own recipe tested this model with its offline script only, not as a server.",
       "Requests that name no steps or guidance get the 4 steps and guidance 1 this distilled model is made for.",
       "Starting it stops the model that is running, as every activation does. To keep a language model beside it, put the two in one split profile (docs/diffusion.md)."

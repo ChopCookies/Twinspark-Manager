@@ -71,7 +71,7 @@
       "Weights Tongyi-MAI/Z-Image-Turbo (Apache-2.0), about 31 GiB per Spark that runs it."
     ],
     "notes": [
-      "Not yet run on a DGX Spark by the TwinSpark maintainers. Checked without one: the command with vLLM-Omni 0.34's own parser and model registry.",
+      "Tested on one ASUS Ascent GX10 with a GB10. A 1024x1024 picture took 7.28 seconds after warm-up in the standard mode. Redrawing may change the composition. Try FLUX.2 klein for targeted edits (docs/diffusion.md).",
       "Reference from elsewhere: vLLM-Omni's authors measured about 9.5 s per 1024x1024 picture (5.6 s with FP8) on an RTX 5880.",
       "Requests that name no steps or guidance get the 9 steps and guidance 0 this distilled model is made for. It takes no negative prompt.",
       "Starting it stops the model that is running, as every activation does. To keep a language model beside it, put the two in one split profile (docs/diffusion.md)."

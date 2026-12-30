@@ -16,8 +16,9 @@
 - **Five Cookbook recipes** for one Spark each: `z-image-turbo` and `flux2-klein-4b` make and edit pictures,
   `ltx-2.5-distilled` makes video with sound, `wan2.2-ti2v-5b` silent 720p video, `qwen3-tts-1.7b` speech in ten
   languages. Each has a mode that puts a copy on both Sparks. They are pinned, staged and switched to like every profile.
-  None has run on a DGX Spark yet: vLLM-Omni 0.34 itself was run on a CPU with tiny random models (FLUX.2 klein, Wan),
-  its speech server with a stand-in for the model, and every command was checked with its parser.
+  [GB10 hardware checks](docs/diffusion.md#hardware-checks) cover both picture recipes, Wan and Qwen3-TTS.
+  LTX-2.5 still requires a licence-gated run. Qwen's eager mode is applied to each stage so vLLM-Omni 0.34
+  can start the speech pipeline.
 - **A third engine, `vllm-omni`** (the official `vllm/vllm-omni` image). A profile says what the model makes
   (`"media": "image"`, `"video"` or `"audio"`). It is started from the pinned snapshot's folder, because vLLM-Omni does not
   recognise an offline model pinned by commit when it is named by its repository.

@@ -5,11 +5,8 @@ and stopped like every other profile. The program in the container is
 [vLLM-Omni](https://github.com/vllm-project/vllm-omni), vLLM's sister project for models that make something else than
 text; TwinSpark calls this engine `vllm-omni`.
 
-> **Experimental, and not yet run on a DGX Spark by the maintainers.** Checked without one: every start command
-> with vLLM-Omni 0.34's own parser and model registry; pictures and video from start to download with vLLM-Omni itself
-> on a CPU, using tiny random models of the FLUX.2 klein and Wan kind; speech with vLLM-Omni's own speech server and a
-> stand-in for the model, so no real voice was heard. Whether a real model fits and how fast it is on a Spark is still
-> open. Speeds below are other people's numbers.
+> **Experimental.** The [hardware checks](#hardware-checks) cover single-Spark generation through the gateway.
+> LTX-2.5 still needs a hardware run with an account that has accepted its licence.
 
 ## The recipes
 
@@ -26,6 +23,41 @@ at the same time; a single one is not faster, because vLLM-Omni does not spread 
 machines.
 
 All of them use the official image `vllm/vllm-omni:v0.34.0` (about 13.5 GB to download for ARM).
+
+## Hardware checks
+
+These are single observations on one ASUS Ascent GX10 with a GB10, 121 GiB of unified memory, BIOS 0107,
+Ubuntu 24.04, kernel `7.0.0-1028-nvidia` and NVIDIA driver `580.196.11`. The client and both node agents ran
+TwinSpark 0.9.0 from [PR #32](https://github.com/ChopCookies/Twinspark-Manager/pull/32). Each model ran on
+A alone, with an authenticated request through the gateway. The ARM64 image was `vllm/vllm-omni:v0.34.0`
+at `sha256:9ebe23bf849e2cc2c0d474db6fbb964ca81ba0cee912b8c21b4bd38b5d1c0791`.
+
+| Recipe and model revision | Switch | Result after the switch |
+|---|---:|---|
+| Qwen3-TTS 1.7B · `0c0e3051` | 117 s | A 5.28 s mono WAV at 24 kHz in 2.44 s with `ryan`. Nine named voices listed. |
+| FLUX.2 klein 4B · `e7b7dc27` | 95 s | A 512×512 PNG in 0.80 s. An edit took 1.43 s and kept the boat and lighthouse while changing daylight to sunset. |
+| Z-Image Turbo · `f332072a` | 46 s | A 1024×1024 PNG in 7.28 s. A 512×512 redraw took 1.45 s. |
+| Wan 2.2 TI2V 5B · `b8fff731` | 105 s | Text to 1280×704, 25 frames at 24 fps in about 90 s. A 17-frame clip from a FLUX start image at 640×352 took about 35 s. |
+| LTX-2.5 | — | Untested. The Hub denied access to the gated files without a token and licence acceptance. |
+
+Switch times include stopping the previous deployment if present, loading and the startup check. The model
+and container were already on disk. The first request may take longer while kernels warm up. The runs used
+the standard single-Spark settings, including the per-stage speech fix below. Replication, splitting with a language model, compiled speech and FP8
+remain unmeasured. These timings are examples from one system.
+
+- **Speech.** vLLM-Omni 0.34 rejects a global `--enforce-eager` for Qwen's two stages. TwinSpark now applies
+  `enforce_eager` inside each stage override. If an old custom draft added the global flag manually, remove it
+  and pin the corrected draft. An invalid voice and a chat request to `speech` both returned HTTP 400 as expected.
+- **Editing.** For a targeted change, try FLUX first. Z-Image's first redraw kept daylight. A stronger redraw
+  produced sunset but lost the foreground boat. Describe the whole desired scene when redrawing.
+- **Video.** The startup check only lists the model. To verify generation, download the MP4 and inspect its
+  frames. A text-only 640×352 test showed severe colour artefacts despite returning a valid file. The same
+  prompt and seed produced a clear boat at the recipe's 1280×704 size with 25 frames. Stay near the
+  [model's intended 720p resolution](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers) for text prompts.
+  Cancellation returned HTTP 200 and a subsequent lookup returned 404. GPU work continued for about 26 s
+  after cancellation in one short test. Check utilisation before assuming the GPU is idle.
+- **Gateway.** While Wan rendered, requests for the inactive pinned `speech` and `image` aliases returned
+  HTTP 503 with `Retry-After: 30`. A request for models without the key returned HTTP 401.
 
 ## The first picture
 
@@ -212,7 +244,7 @@ are not supported yet.
 | You see | Try |
 |---|---|
 | *only N GiB available, but this model is expected to need about M GiB* | another program holds memory; or lower *Expected memory* if you measured less |
-| the start fails while loading | **Jobs** → the job → the log excerpt. Report it with the recipe's name: nobody has run these on a Spark yet |
+| the start fails while loading | **Jobs** → the job → the log excerpt. Include the recipe, revision, image digest and the first engine error when reporting it |
 | the download of LTX-2.5 answers 401 or 403 | the token is missing on the Spark that downloads, or the licence was not accepted with the same account |
 | `video not found` | the model was switched or restarted since, or a day has passed |
 | `Invalid voice` | the app sends a voice of another service: choose one of the list in the message |

@@ -235,6 +235,7 @@ async def test_the_check_after_the_start_says_a_sentence(voice):
 def test_the_recipe_reserves_far_less_than_the_engine_would(controller_config):
     row = next(r for r in list_recipes() if r["name"] == RECIPE)
     assert row["verification"] == "experimental" and row["media"] == "audio" and not row["measured"]
+    assert any("GB10" in n and "docs/diffusion.md" in n for n in row["notes"])
     for mode in recipe_modes(_files()[RECIPE])[0]:
         d = build_draft(RECIPE, mode=mode)
         assert d.simple.aliases == ["speech"] and version_tuple(d.source["min_twinspark"]) >= (0, 9, 0)

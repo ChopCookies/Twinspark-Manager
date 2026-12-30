@@ -541,7 +541,10 @@ async def test_a_picture_model_is_planned_and_listed_for_what_it_is(cluster):
 def test_the_recipes_say_what_they_are_and_build_in_every_mode(name, controller_config):
     row = next(r for r in list_recipes() if r["name"] == name)
     assert row["verification"] == "experimental" and not row["measured"] and row["media"] in ("image", "video")
-    assert any("Not yet run on a DGX Spark" in n for n in row["notes"])
+    if name == "ltx-2.5-distilled":
+        assert any("Not yet run on a DGX Spark" in n for n in row["notes"])
+    else:
+        assert any("GB10" in n and "docs/diffusion.md" in n for n in row["notes"])
     from twinspark.cookbook import _files
     for mode in recipe_modes(_files()[name])[0]:
         d = build_draft(name, mode=mode)
