@@ -22,7 +22,7 @@ model_list:
 ## Good to know
 
 - LiteLLM can fall back to another provider when a model fails. The Sparks can also fall back themselves
-  while a switch runs ([docs/gateway.md](../gateway.md#fallback-while-switching)); use one of the two for a
+  while the model is not loaded ([docs/gateway.md](../gateway.md#while-the-model-is-not-loaded)); use one of the two for a
   given alias, not both, so it is clear who answered.
 - Give LiteLLM its own key on the Sparks: its usage then shows as one line in *Keys & usage*, and LiteLLM's
   own spend tracking does the per-user split.

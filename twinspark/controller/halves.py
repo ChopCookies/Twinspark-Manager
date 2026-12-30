@@ -87,6 +87,7 @@ def scoped_plan(plan: LaunchPlan, nodes) -> LaunchPlan:
     return plan.model_copy(update={
         "containers": containers, "routes": routes,
         "route_models": {a: m for a, m in plan.route_models.items() if a in routes},
+        "route_media": {a: m for a, m in plan.route_media.items() if a in routes},
         "start_order": [w for w in waves if w], "wave_delays_s": delays,
         "node_utilization": {n: u for n, u in plan.node_utilization.items() if n in nodes},
         "model_requirements": reqs,

@@ -108,8 +108,34 @@ attempt("architectures", archs)
 print("TWINSPARK-PROBE " + json.dumps(out))
 '''
 
-SCRIPTS = {"vllm": VLLM, "sglang": SGLANG}
-_LISTS = ("flags", "tool_parsers", "reasoning_parsers", "speculative_methods", "architectures")
+OMNI = _COMMON + r'''
+out["engine"] = "vllm-omni"
+def version():
+    import importlib.metadata as md
+    return md.version("vllm-omni")
+attempt("version", version)
+def flags():
+    from vllm_omni.entrypoints.cli import serve
+    from vllm_omni.utils.tracking_parser import TrackingArgumentParser
+    serve._ensure_vllm_platform()
+    root = TrackingArgumentParser()
+    p = serve.OmniServeCommand().subparser_init(root.add_subparsers())
+    return sorted({o[2:] for a in p._actions for o in a.option_strings if o.startswith("--")})
+attempt("flags", flags)
+def archs():
+    from vllm_omni.diffusion.registry import DiffusionModelRegistry
+    return sorted(DiffusionModelRegistry.get_supported_archs())
+attempt("architectures", archs)
+def omni_archs():
+    from vllm_omni.model_executor.models.registry import OmniModelRegistry
+    return sorted(OmniModelRegistry.get_supported_archs())
+attempt("omni_architectures", omni_archs)
+print("TWINSPARK-PROBE " + json.dumps(out))
+'''
+
+SCRIPTS = {"vllm": VLLM, "sglang": SGLANG, "vllm-omni": OMNI}
+_LISTS = ("flags", "tool_parsers", "reasoning_parsers", "speculative_methods", "architectures",
+          "omni_architectures")
 
 
 def parse(output: str) -> dict[str, Any]:

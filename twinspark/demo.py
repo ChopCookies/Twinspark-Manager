@@ -183,7 +183,14 @@ class DemoCluster:
         self.controller, mgmt, gw = serve.build_servers(
             str(self.a_layout.controller_yaml), seed=seed_recipes if self.seed else None, log_level=q)
         await self._boot([mgmt, gw])
-        return self
+        # The HTTP listener comes up before the background hardware check finishes.
+        # A client connecting to the demo immediately needs both agents' versions.
+        for _ in range(200):
+            if all(self.controller.store.kv_get(f"hardware:{n}") for n in self.controller.agents):
+                return self
+            await asyncio.sleep(0.05)
+        await self.stop()
+        raise RuntimeError("demo agents did not report their hardware in 10 s")
 
     async def stop(self) -> None:
         for s in self.servers:

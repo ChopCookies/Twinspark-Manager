@@ -67,8 +67,13 @@ MANAGER_OWNED: frozenset[str] = frozenset(
         "headless", "gpu-memory-utilization", "download-dir", "config",
         "data-parallel-address", "data-parallel-rpc-port", "data-parallel-size-local",
         "data-parallel-start-rank",
+        # vLLM-Omni (diffusion models): the mode itself, and its own multi-host wiring
+        "omni", "stage-id", "omni-master-address", "omni-master-port", "omni-replica-address",
     )
 )
+# Engines that generate pictures, video or speech instead of text: no context or tokens a profile could set.
+MEDIA_ENGINES = ("vllm-omni",)
+MAKES = {"image": "pictures", "video": "video", "audio": "speech"}      # what a profile's ``media`` stands for
 
 _MUTABLE_REFS = {"", "latest", "main", "master", "head", "nightly"}
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")  # full HF commit sha (snapshot dir name)
@@ -337,7 +342,9 @@ class ProfileDraft(BaseModel):
     advanced: AdvancedSettings = Field(default_factory=AdvancedSettings)
     runtime_adapter: RuntimeAdapter = RuntimeAdapter.EUGR
     # the program the container serves with (master plan §3.1); the image family is runtime_adapter
-    engine: Literal["vllm", "sglang"] = "vllm"
+    engine: Literal["vllm", "sglang", "vllm-omni"] = "vllm"
+    # what the model makes when it is not text (engine vllm-omni); None for every language model
+    media: Optional[Literal["image", "video", "audio"]] = None
     distributed_backend: DistributedBackend = DistributedBackend.AUTO
     verification: VerificationStatus = VerificationStatus.EXPERIMENTAL
     tags: list[str] = Field(default_factory=list)
@@ -383,7 +390,22 @@ class ProfileDraft(BaseModel):
                 raise ValueError("split models must have different API aliases")
         elif self.secondary is not None:
             raise ValueError("secondary is only allowed with topology 'split'")
+        self._media_consistent()
         return self
+
+    def _media_consistent(self) -> None:
+        if (self.engine in MEDIA_ENGINES) != (self.media is not None):
+            raise ValueError("engine 'vllm-omni' serves models that make pictures, video or speech: set media to "
+                             "'image', 'video' or 'audio' with it, and only with it")
+        if self.media is None:
+            return
+        if self.simple.topology not in (Topology.SINGLE_A, Topology.SINGLE_B, Topology.REPLICATED, Topology.SPLIT):
+            raise ValueError("a picture, video or speech model runs whole on one Spark: use topology single-a, "
+                             "single-b or replicated (a copy on each)")
+        if self.simple.tool_calling or self.simple.thinking or self.advanced.speculative_config:
+            raise ValueError("tool calling, thinking and speculative decoding are for language models")
+        if self.advanced.mods:
+            raise ValueError("mods patch vLLM: a profile served by vLLM-Omni cannot use them")
 
     def parts(self) -> list["ProfileDraft"]:
         if self.secondary is None:

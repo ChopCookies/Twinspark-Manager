@@ -46,6 +46,7 @@ def _summary(p: Profile, active_name: Optional[str]) -> dict:
         "model": d.simple.model if d else None,
         "secondary_model": d.secondary.simple.model if d and d.secondary else None,
         "topology": d.simple.topology.value if d else None,
+        "media": sorted({part.media for part in d.parts() if part.media}) if d else [],
         "quantization": d.simple.quantization.value if d else None,
         "alias": d.simple.api_alias if d else None,
         "verification": d.verification.value if d else None,

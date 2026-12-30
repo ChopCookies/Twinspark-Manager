@@ -147,14 +147,27 @@ async def _pin_draft(ctrl: "Controller", draft: ProfileDraft, model_ref=None,
     if _SHA40.match(branch or "") and spec_registered:
         sha = branch
     else:
+        mismatch = ""
         try:
-            resolved = await asyncio.to_thread(resolve_hf_revision, ref, token)
+            resolved = await asyncio.to_thread(resolve_hf_revision, ref, token,
+                                               **({"include": draft.advanced.download_include}
+                                                  if draft.media is not None else {}))
             sha = resolved["revision"]
+            # speech models come in both layouts; whether the engine has this one is asked of the image later
+            diffusers = resolved.get("diffusers") is not None
+            if diffusers and draft.media is None:
+                mismatch = (f"{repo} is a diffusion model (it makes pictures or video): it needs a profile with engine "
+                            "vllm-omni and media set, like the Cookbook's image and video recipes")
+            elif not diffusers and draft.media in ("image", "video"):
+                mismatch = (f"{repo} is not a diffusion model in the Diffusers layout (it has no model_index.json), "
+                            "which the engine vllm-omni needs")
             try:
-                spec = spec_from_resolved(resolved)
+                spec = spec_from_resolved(resolved, draft.media)
                 # the architecture of this commit; the recipe's KV size stays with the recipe's settings
                 ctrl.set_model_spec(repo, spec, sha)
-                notes.append(f"memory spec registered ({(spec.weight_bytes or 0) / 1024**3:.1f} GiB weights)")
+                notes.append(f"memory spec registered ({(spec.weight_bytes or 0) / 1024**3:.1f} GiB weights)"
+                             if draft.media is None else
+                             f"{(spec.weight_bytes or 0) / 1024**3:.1f} GiB to stage per Spark")
             except ValueError as exc:
                 notes.append(f"memory spec not registered: {exc}")
         except ValueError as exc:
@@ -163,6 +176,8 @@ async def _pin_draft(ctrl: "Controller", draft: ProfileDraft, model_ref=None,
                 notes.append(f"offline pin (Hub not reachable: {exc}); memory check skipped")
             else:
                 raise PinError(str(exc)) from exc
+        if mismatch:
+            raise PinError(mismatch)
     # ---- image -----------------------------------------------------------------
     nodes = nodes or (["A", "B"] if draft.simple.topology.value not in ("single-a", "single-b") else \
         (["A"] if draft.simple.topology.value == "single-a" else ["B"]))

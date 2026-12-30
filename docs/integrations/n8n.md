@@ -21,6 +21,6 @@ In [n8n](https://docs.n8n.io/) the Sparks are an OpenAI credential with another 
 
 ## Good to know
 
-- A switch on the Sparks answers `503` with `Retry-After` for a moment. Turn on *Retry On Fail* in the node's
-  settings, or give the alias a fallback ([docs/gateway.md](../gateway.md#fallback-while-switching)).
+- While the model is not loaded (a switch, or a video model at work) the Sparks answer `503` with `Retry-After`. Turn on *Retry On Fail* in the node's
+  settings, or give the alias a fallback ([docs/gateway.md](../gateway.md#while-the-model-is-not-loaded)).
 - One key for n8n shows its token use separately under *Keys & usage* — useful for scheduled workflows.

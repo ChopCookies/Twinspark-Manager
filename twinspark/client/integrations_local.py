@@ -87,7 +87,10 @@ async def endpoint_for(session: ClientSession, host: str, alias: Optional[str], 
         raise HTTPException(503, str(exc), headers={"X-TwinSpark-Client": "transport"}) from None
     except Exception as exc:  # noqa: BLE001 - the gateway answered something unusable
         raise HTTPException(502, f"node A's gateway did not list its models ({type(exc).__name__})") from None
-    served = {m["id"]: m for m in models if isinstance(m.get("id"), str)}      # an entry without id is no alias
+    # an entry without id is no alias; one whose model is not loaded has no limits to write into an app's
+    # settings; one that makes pictures, video or speech is not a model an agent can talk to
+    served = {m["id"]: m for m in models if isinstance(m.get("id"), str) and not m.get("type")
+              and (m.get("twinspark") or {}).get("status") != "idle"}
     if not served:
         raise HTTPException(409, "node A serves no model right now — switch to a recipe first")
     if alias is None:

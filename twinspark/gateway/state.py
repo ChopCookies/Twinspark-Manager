@@ -34,8 +34,9 @@ from .gateway import Gateway, RouteState
 
 FORMAT = "twinspark-gateway/1"
 log = logging.getLogger("twinspark.gateway.state")
+MEDIA = ("image", "video", "audio")
 _ROUTE_FIELDS = ("backends", "served_model", "revision_id", "max_model_len", "draining", "down_reason",
-                 "retry_after", "backend_nodes", "keyless")
+                 "retry_after", "backend_nodes", "keyless", "media")
 
 
 def export_state(gw: Gateway, version: int) -> dict[str, Any]:
@@ -44,7 +45,8 @@ def export_state(gw: Gateway, version: int) -> dict[str, Any]:
     routes, keys = list(gw.routes.items()), list(gw.keys.values())
     return {"format": FORMAT, "version": version, "written_at": time.time(),
             "routes": {a: {f: copy.copy(getattr(st, f)) for f in _ROUTE_FIELDS} for a, st in routes},
-            "settings": copy.deepcopy(gw.settings), "keys": keys, "keys_managed": gw.keys_managed}
+            "settings": copy.deepcopy(gw.settings), "keys": keys, "keys_managed": gw.keys_managed,
+            "known": dict(gw.known)}
 
 
 def apply_state(gw: Gateway, doc: dict[str, Any]) -> None:
@@ -63,11 +65,14 @@ def apply_state(gw: Gateway, doc: dict[str, Any]) -> None:
         st.down_reason, st.retry_after = r.get("down_reason"), int(r.get("retry_after") or 10)
         st.backend_nodes = dict(r.get("backend_nodes") or {})
         st.keyless = bool(r.get("keyless"))
+        st.media = r.get("media") if r.get("media") in MEDIA else None
         routes[alias] = st
     keys = [k for k in doc.get("keys") or [] if isinstance(k, dict)]
     on_change, gw.on_change = gw.on_change, None
     try:
         gw.routes = routes
+        if isinstance(doc.get("known"), dict):
+            gw.known = {str(a): m if m in MEDIA else None for a, m in doc["known"].items()}
         gw.configure(doc.get("settings") or {})
         gw.set_keys(keys, managed=bool(doc.get("keys_managed")))
     finally:

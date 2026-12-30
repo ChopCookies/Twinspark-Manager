@@ -5,6 +5,7 @@
     tsm gateway set --fallback default=alias:secondary
     tsm gateway set --fallback default=url:https://api.example.com/v1,model:small-model
     tsm gateway set --fallback default=none
+    tsm gateway set --busy-message "The Sparks are busy, try again later"
     tsm gateway fallback-key                      # the external fallback's key, read from stdin
     tsm gateway reset                             # back to controller.yaml
 """
@@ -26,12 +27,16 @@ def _show(api, view: dict) -> None:
     print(f"balance   {s['balance']}" + (f"  weights {weights}" if weights else ""))
     print(f"affinity  {'on' if s['affinity'] else 'off'} (session-id header or prompt_cache_key; replicated models)")
     if not s.get("fallbacks"):
-        print("fallback  none: an alias that is switching or down answers 503")
+        print("fallback  none: an alias that is switching, down or not loaded answers 503")
     for alias, fb in sorted((s.get("fallbacks") or {}).items()):
         where = f"alias {fb['alias']}" if fb.get("alias") else f"{fb['url']} (model {fb['model']})"
         print(f"fallback  {alias} → {where}")
     if any((fb or {}).get("url") for fb in (s.get("fallbacks") or {}).values()):
         print(f"          external key {'set' if view['fallback_key_set'] else 'NOT SET (tsm gateway fallback-key)'}")
+
+
+    print("busy      " + (f"chat keys read: {s['busy_message']}" if s.get("busy_message") else
+                          "chat keys read what the Sparks are doing (own text: tsm gateway set --busy-message)"))
 
 
 def parse_fallback(text: str) -> tuple[str, dict | None]:
@@ -79,6 +84,8 @@ def cmd_gateway(args, api) -> None:
             settings.setdefault("fallbacks", {}).pop(alias, None)
         else:
             settings.setdefault("fallbacks", {})[alias] = target
+    if args.busy_message is not None:
+        settings["busy_message"] = args.busy_message
     view = api("PUT", "/api/v1/gateway", json=settings)
     if not api.as_json:
         print("saved; applies to the next request")
@@ -100,6 +107,8 @@ def add_parsers(sub, cmd) -> None:
     s.add_argument("--weight", action="append", metavar="NODE=W", help="replicated: share of node A or B")
     s.add_argument("--fallback", action="append", metavar="ALIAS=TARGET",
                    help="alias:OTHER, url:URL,model:NAME, or none (repeatable)")
+    s.add_argument("--busy-message", metavar="TEXT", help="what people read in their chat app while the model is not "
+                   "loaded (keys set to 'tsm keys busy ID message'); '' for TwinSpark's own sentence")
     gs.add_parser("reset", help="back to controller.yaml").set_defaults(fn=cmd_gateway)
     s = gs.add_parser("fallback-key", help="the external fallback's API key (read from stdin)")
     s.set_defaults(fn=cmd_gateway)

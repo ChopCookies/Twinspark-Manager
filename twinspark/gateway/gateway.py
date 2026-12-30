@@ -39,6 +39,10 @@ BACKEND_BACKOFF_S = 10.0
 BALANCE = ("least-inflight", "round-robin")
 
 
+ABSENT_RETRY_S = 30
+_KIND = {"image": "picture", "video": "video", "audio": "speech"}
+
+
 def _rendezvous(key: str, backend: str, weight: float) -> float:
     """Weighted rendezvous hashing: the same key picks the same backend while it is up, and a backend
     leaving moves only its own sessions."""
@@ -74,6 +78,8 @@ class RouteState:
     backend_nodes: dict = field(default_factory=dict)              # backend URL -> node (for weights)
     # a kit's server (twinspark.kits): it is not TwinSpark's engine, so it never receives the backend key
     keyless: bool = False
+    # what the model behind this alias makes ("image", "video" or "audio"); None: a language model
+    media: Optional[str] = None
     _per_backend: dict = field(default_factory=dict, repr=False)   # backend URL -> requests in flight
     _credit: dict = field(default_factory=dict, repr=False)        # smooth weighted round robin
     _remote: Optional[dict] = field(default=None, repr=False)      # a standalone gateway's report (state.py)
@@ -171,6 +177,7 @@ class RouteState:
                 "retry_after": self.retry_after, "requests": self.requests,
                 "errors": self.errors, "last_error": self.last_error,
                 "max_model_len": self.max_model_len, "down_reason": self.down_reason,
+                "media": self.media,
                 "backends": len(self.backends), "since": self.since,
                 "backend_inflight": (self._remote or {}).get("backend_inflight") or
                 {self._backend_label(b): n for b, n in self._per_backend.items()}}
@@ -194,7 +201,10 @@ class Gateway:
         self.routes: dict[str, RouteState] = {}
         # routing settings (schemas.config.GatewaySettings as a plain dict: this module stays lean)
         self.settings: dict[str, Any] = {"affinity": True, "balance": "least-inflight", "weights": {},
-                                         "fallbacks": {}}
+                                         "fallbacks": {}, "busy_message": ""}
+        # every alias a pinned profile answers to -> what its model makes (None: text). A request for one that
+        # is not loaded gets "busy, try later" instead of "unknown model": the model exists, it just waits.
+        self.known: dict[str, Optional[str]] = {}
         self.fallback_api_key: Optional[str] = None
         self.fallback_routes: dict[str, RouteState] = {}     # external fallbacks, one per alias
         # named keys by SHA-256 of the token. Before the controller migrated 0.6's key (keys_managed False),
@@ -227,7 +237,8 @@ class Gateway:
         self.settings = {"affinity": bool(settings.get("affinity", True)),
                          "balance": settings.get("balance") if settings.get("balance") in BALANCE else "least-inflight",
                          "weights": dict(settings.get("weights") or {}),
-                         "fallbacks": dict(settings.get("fallbacks") or {})}
+                         "fallbacks": dict(settings.get("fallbacks") or {}),
+                         "busy_message": str(settings.get("busy_message") or "")[:500]}
         if fallback_api_key is not None:
             self.fallback_api_key = fallback_api_key or None
         self.fallback_routes = {a: st for a, st in self.fallback_routes.items()
@@ -237,9 +248,11 @@ class Gateway:
 
     def set_route(self, alias: str, backends: list[str], served_model: str,
                   revision_id: Optional[str] = None, max_model_len: Optional[int] = None,
-                  nodes: Optional[dict[str, str]] = None, keyless: bool = False) -> None:
+                  nodes: Optional[dict[str, str]] = None, keyless: bool = False,
+                  media: Optional[str] = None) -> None:
         st = self.routes.setdefault(alias, RouteState(alias))
         st.keyless = keyless
+        st.media = media
         if nodes is not None:
             st.backend_nodes = {b: nodes[b] for b in backends if b in nodes}
         st.backends = list(backends)
@@ -321,6 +334,7 @@ class Gateway:
             st.max_model_len = None
             st.down_reason = None
             st.keyless = False
+            st.media = None
             self._changed()
 
     def aliases_for_revision_prefix(self, profile_name: str) -> list[str]:
@@ -400,6 +414,51 @@ class Gateway:
         # clients that use the served (profile) name directly
         return next((st for st in self.routes.values() if st.served_model == name), None)
 
+    def set_known(self, known: dict[str, Optional[str]]) -> None:
+        if known != self.known:
+            self.known = dict(known)
+            self._changed()
+
+    def absent(self, alias: str) -> Optional[RouteState]:
+        """A stand-in route for a known alias that is not loaded because something else has the Sparks. None for
+        an unknown one, and while another model of the same kind is up: then the alias was replaced, not
+        displaced, and the client should pick the one that runs (unless the user named a fallback for it)."""
+        if alias not in self.known:
+            return None
+        kind = self.known[alias]
+        if self.fallback_for(alias, kind) is None and any(
+                st.backends and st.media == kind and st.alias != alias for st in self.routes.values()):
+            return None
+        return RouteState(alias, media=kind, retry_after=ABSENT_RETRY_S)
+
+    def absent_chat(self) -> list[RouteState]:
+        """The language models' aliases a client should still see in the model list: a chat app that no longer
+        finds its model says "model not found" by itself and never asks, so nobody learns why."""
+        out = []
+        for alias, kind in sorted(self.known.items()):
+            st = self.routes.get(alias)
+            if kind is None and (st is None or not (st.backends or st.draining)) and \
+                    (away := self.absent(alias)) is not None:
+                out.append(away)
+        return out
+
+    def why_unavailable(self, st: RouteState) -> str:
+        """One sentence for whoever asked for ``st``: what the Sparks do instead."""
+        if st.down_reason:
+            return f"{st.alias!r} is down: {st.down_reason}"
+        others = [r for r in self.routes.values() if r.alias != st.alias and r.backends and not r.draining]
+        if st.draining or (not others and any(r.draining for r in self.routes.values())):
+            return "The Sparks are switching models"
+        kinds = [_KIND[r.media] for r in others if r.media in _KIND]
+        if kinds:
+            return f"The Sparks are running a {kinds[0]} model right now, so {st.alias!r} is not loaded"
+        return f"{st.alias!r} is not loaded right now"
+
+    def media_routes(self, kind: str, key: Optional[dict[str, Any]] = None) -> list[RouteState]:
+        """The aliases with a model that makes ``kind`` ("image", "video" or "audio") and that ``key`` may use."""
+        return [st for st in self.routes.values()
+                if st.media == kind and st.backends and (key is None or self.allows(key, st.alias))]
+
     def backend_headers(self, st: Optional[RouteState] = None) -> dict[str, str]:
         h = {"content-type": "application/json"}
         if self.backend_api_key and not (st is not None and st.keyless):
@@ -412,16 +471,20 @@ class Gateway:
                              balance=self.settings.get("balance", "least-inflight"),
                              weights=self.settings.get("weights") or {})
 
-    def fallback_for(self, alias: str) -> Optional[tuple[RouteState, str, dict[str, str], str]]:
+    def fallback_for(self, alias: str, media: Optional[str] = None
+                     ) -> Optional[tuple[RouteState, str, dict[str, str], str]]:
         """Where a request for ``alias`` goes while it is switching or down: ``(route, model name, headers,
-        label)``, or None (the client gets 503). Another alias is used only while it is serving itself."""
+        label)``, or None (the client gets 503). Another alias is used only while it is serving itself, and only
+        if it does the same kind of work (``media``); an external fallback answers text requests only."""
         cfg = (self.settings.get("fallbacks") or {}).get(alias) or {}
         if cfg.get("alias"):
             t = self.routes.get(cfg["alias"])
             if t is None or t.alias == alias or not t.backends or t.draining or t.down_reason:
                 return None
+            if t.media != media:
+                return None                  # a chat model cannot stand in for one that makes pictures, or back
             return t, t.served_model or t.alias, self.backend_headers(t), f"alias:{t.alias}"
-        if cfg.get("url") and cfg.get("model"):
+        if cfg.get("url") and cfg.get("model") and media is None:
             base = _external_base(cfg["url"])
             t = self.fallback_routes.get(alias)
             if t is None or t.backends != [base]:

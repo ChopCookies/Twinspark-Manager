@@ -28,6 +28,9 @@ settings page.
 
 - Open WebUI asks for the model list when it starts and when you open the selector; a switch on the Sparks
   keeps the alias, so nothing needs to change there.
+- While the model is not loaded (a switch, or a video model at work) people see an error. Set the key to answer with
+  a readable sentence instead: `tsm keys busy <key id> message`, or *Keys & usage → When busy*. The text can be your
+  own ([docs/gateway.md](../gateway.md#while-the-model-is-not-loaded)).
 - Several people chatting at once: with one copy of the model on each Spark the gateway sends each new
   request to the less busy copy.
 - Title generation and tags send extra requests to the same alias; with a small second model on node B

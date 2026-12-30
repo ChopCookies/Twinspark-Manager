@@ -690,6 +690,55 @@ test("the playground parses streamed events, measures as an app would, and write
   assert.doesNotMatch(curl, /stream_options/);
 });
 
+test("the playground asks a picture or video model with the recipe's settings unless told otherwise", () => {
+  const c = client();
+  const ask = (kind, st) => JSON.parse(c.run(`JSON.stringify(playgroundMediaRequest('${kind}', '${kind}', ${JSON.stringify(st)}))`));
+  assert.deepEqual(ask("image", { prompt: "a cat" }), { path: "/v1/images/generations", fields: { model: "image", prompt: "a cat", size: "1024x1024" } });
+  assert.deepEqual(ask("image", { prompt: "x", size: "512x512", steps: "4", seed: "0" }).fields, { model: "image", prompt: "x", size: "512x512", num_inference_steps: 4, seed: 0 });
+  assert.deepEqual(ask("image", { prompt: "x", steps: "-1", seed: "1; x" }).fields, { model: "image", prompt: "x", size: "1024x1024" });
+  // a phone's photo is redrawn at about a megapixel in its own shape, not at 12
+  assert.deepEqual(ask("image", { prompt: "x", picture: { width: 4000, height: 3000 } }), { path: "/v1/images/edits", fields: { model: "image", prompt: "x", size: "1184x880" } });
+  const clip = ask("video", { prompt: "a boat", seconds: "3", picture: { width: 10, height: 10 } });
+  assert.deepEqual(clip, { path: "/v1/videos", fields: { model: "video", prompt: "a boat", num_frames: 73, fps: 24 } });
+  for (const s of ["2", "3", "5"]) assert.equal((ask("video", { prompt: "x", seconds: s }).fields.num_frames - 1) % 8, 0);
+  for (const [size] of JSON.parse(c.run("JSON.stringify(playgroundSizes('video'))")).slice(1)) assert.deepEqual(size.split("x").map(v => v % 32), [0, 0]);
+});
+
+test("a picture or clip as curl keeps the key out and quotes the prompt", () => {
+  const c = client();
+  const curl = (kind, fields, path, pic) => c.run(`playgroundMediaCurl('http://spark:8000/v1/', '${kind}', ${JSON.stringify({ path, fields })}, ${pic})`);
+  const one = curl("image", { model: "image", prompt: "it's a cat" }, "/v1/images/generations", false);
+  assert.match(one, /^curl http:\/\/spark:8000\/v1\/images\/generations/);
+  assert.match(one, /Bearer \$TWINSPARK_API_KEY/); assert.match(one, /it'\\''s a cat/); assert.match(one, /base64 -d > picture\.png/);
+  const clip = curl("video", { model: "video", prompt: "@/etc/passwd" }, "/v1/videos", true);
+  assert.match(clip, /--form-string 'prompt=@\/etc\/passwd'/);              // never read as a file by curl
+  assert.match(clip, /-F 'input_reference=@start\.png'/); assert.match(clip, /videos\/<id>\/content -o clip\.mp4/);
+});
+
+test("a speech model is asked for sound, with a voice and a style only when chosen", () => {
+  const c = client();
+  const ask = (st) => JSON.parse(c.run(`JSON.stringify(playgroundMediaRequest('audio', 'speech', ${JSON.stringify(st)}))`));
+  assert.deepEqual(ask({ prompt: "Hi", voice: "", language: "", style: "", steps: "4", seed: "1", size: "512x512" }),
+    { path: "/v1/audio/speech", fields: { model: "speech", input: "Hi", response_format: "wav" } });
+  assert.deepEqual(ask({ prompt: "Moin", voice: "ryan", language: "German", style: "calm" }).fields,
+    { model: "speech", input: "Moin", response_format: "wav", voice: "ryan", language: "German", instructions: "calm" });
+  const curl = c.run(`playgroundMediaCurl('http://spark:8000/v1/', 'audio', playgroundMediaRequest('audio', 'speech', {prompt: "it's six"}))`);
+  assert.match(curl, /^curl http:\/\/spark:8000\/v1\/audio\/speech/); assert.match(curl, /it'\\''s six/); assert.match(curl, /-o speech\.wav$/);
+  const html = c.run(`playgroundResultHtml({kind: 'audio', state: 'done', url: 'blob:x', prompt: '<i>', alias: 'speech · ryan', seconds: 2}, 0)`);
+  assert.match(html, /<audio src="blob:x" controls>/); assert.match(html, /&lt;i&gt;/); assert.doesNotMatch(html, /start picture/);
+  assert.match(c.run("mediaTag('audio')"), /makes speech/); assert.equal(c.run("mediaTag('scent')"), "");
+});
+
+test("the playground's results are escaped, and clips in the making are found again after a reload", () => {
+  const c = client();
+  const html = c.run(`playgroundResultHtml({kind: 'image', state: 'done', url: 'blob:x', prompt: '<b>"hi"</b>', alias: '<a>', seconds: 9.5}, 0)`);
+  assert.doesNotMatch(html, /<b>"hi"/); assert.match(html, /&lt;a&gt; · 9\.5 s/); assert.match(html, /Use as start picture/);
+  assert.match(c.run(`playgroundResultHtml({kind: 'video', state: 'failed', error: '<x>', prompt: 'p'}, 0)`), /&lt;x&gt;/);
+  assert.match(c.run(`playgroundResultHtml({kind: 'video', state: 'working', id: 'v', prompt: 'p'}, 2)`), /pg-media-cancel" data-i="2"/);
+  c.run(`rememberClips([{id: 'v1', state: 'working', alias: 'video', prompt: 'p', at: 5}, {id: 'v2', state: 'done'}, {state: 'working', kind: 'image'}])`);
+  assert.deepEqual(JSON.parse(c.run("JSON.stringify(rememberedClips())")).map(r => [r.id, r.kind, r.state, r.at]), [["v1", "video", "working", 5]]);
+});
+
 test("the playground is in the navigation before Integrations", () => {
   const c = client();
   const nav = JSON.parse(c.run("JSON.stringify(NAV.map(n => n[0]))"));

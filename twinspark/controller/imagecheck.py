@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 from ..schemas.profile import flag_base
 
-LABEL = {"vllm": "vLLM", "sglang": "SGLang"}
+LABEL = {"vllm": "vLLM", "sglang": "SGLang", "vllm-omni": "vLLM-Omni"}
 PROBE_MIN_FREE_GIB = 10        # the probe container is capped at 6 GiB; keep room for the serving model
 
 
@@ -46,11 +46,14 @@ def requirements(part: Any, argv: list[str], spec: Any) -> dict[str, Any]:
         if d.engine == "sglang" and method:
             from .launch import LaunchPlanner
             method = LaunchPlanner._SGLANG_SPEC.get(method.lower(), method)
+    architectures = list(getattr(spec, "architectures", ()) or ())
+    if d.media is not None and "--model-class-name" in argv[:-1]:
+        architectures = [argv[argv.index("--model-class-name") + 1]]      # the profile picks the pipeline itself
     return {"flags": used_flags(argv),
             "tool_parser": b.tool_call_parser if s.tool_calling else None,
             "reasoning_parser": b.reasoning_parser,
             "speculative_method": method,
-            "architectures": list(getattr(spec, "architectures", ()) or ())}
+            "architectures": architectures, "media": d.media}
 
 
 def compare(caps: dict[str, Any], req: dict[str, Any]) -> list[str]:
@@ -73,8 +76,12 @@ def compare(caps: dict[str, Any], req: dict[str, Any]) -> list[str]:
         problems.append(f"it does not support the speculative method {req['speculative_method']!r} "
                         f"(it has {', '.join(methods[:12])})")
     archs = set(caps.get("architectures") or [])
+    if req.get("media") == "audio":              # speech models are vLLM-Omni's own, or diffusion pipelines
+        own = caps.get("omni_architectures")     # absent in an answer from before TwinSpark asked for it
+        archs = archs | set(own) if own else set()
     if archs and req.get("architectures") and not set(req["architectures"]) & archs:
-        problems.append(f"it cannot load the architecture {', '.join(req['architectures'])}")
+        problems.append(f"it cannot load the {'pipeline' if caps.get('engine') == 'vllm-omni' else 'architecture'} "
+                        + ", ".join(req["architectures"]))
     return problems
 
 

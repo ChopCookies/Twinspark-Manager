@@ -31,11 +31,12 @@ from ..schemas.enums import JobState
 from ..schemas.job import AuditEntry, Job
 from ..schemas.profile import _NAME_RE, ImmutableIdentity, Profile, ProfileDraft, ProfileRevision, _now
 from . import halves as split_halves
+from . import media
 from .agent_client import AgentActionError, AgentClient
 from .jobs import ActivationCoordinator
 from .launch import LaunchPlan, LaunchPlanner
 from .measurements import Measurements, resolve_kv
-from .planner import MemoryPlanner, ModelSpec
+from .planner import NODE_MEM_TOTAL_GIB, MemoryPlanner, ModelSpec
 from .state_machine import StageFailed
 from .store import Store
 
@@ -121,6 +122,7 @@ class Controller:
         if self.keys.migrate(self.gateway.inference_api_key):
             self._audit("system", "keys.migrate", "keys/default", {"from": "inference_api_key"})
         self._publish_keys()
+        self.publish_known_aliases()
         # the recipe catalog (master plan §4.1), cached next to the state database
         from ..cookbook import make_catalog
         cb = config.cookbook
@@ -132,9 +134,33 @@ class Controller:
     def _publish_keys(self) -> None:
         self.gateway.set_keys(self.keys.records(), managed=self.keys.managed())
 
+    def publish_known_aliases(self) -> None:
+        """Tell the gateway every alias that some model here answers to, loaded or not: pinned profiles and the
+        kits that served before. A request for one of them is told what the Sparks do instead of 'unknown model'."""
+        known: dict[str, Optional[str]] = dict.fromkeys(self.store.kv_get("kit_aliases") or [])
+        try:
+            profiles = self.list_profiles()
+        except ValueError:                       # a profile written by a newer version must not stop the start
+            log.warning("profiles not readable: the gateway knows only the aliases it routes", exc_info=True)
+            return
+        for p in profiles:
+            rev = p.get_revision("pinned")
+            for part in rev.draft.parts() if rev else []:
+                for alias in part.simple.aliases:
+                    # an alias two profiles share is a chat model's: that is who gets the busy reply
+                    known[alias] = part.media if known.get(alias, part.media) == part.media else None
+        self.gateway.set_known(known)
+
+    def set_key_busy_reply(self, key_id: str, busy_reply: str) -> dict:
+        rec = self.keys.set_busy_reply(key_id, busy_reply)
+        self._publish_keys()
+        self._audit("user", "keys.busy_reply", f"keys/{key_id}", {"name": rec["name"], "busy_reply": busy_reply})
+        return rec
+
     def create_key(self, name: str, *, aliases: Optional[list[str]] = None, expires_in_days: Optional[int] = None,
-                   app: Optional[str] = None) -> tuple[str, dict]:
-        token, rec = self.keys.create(name, aliases=aliases, expires_in_days=expires_in_days, app=app)
+                   app: Optional[str] = None, busy_reply: str = "error") -> tuple[str, dict]:
+        token, rec = self.keys.create(name, aliases=aliases, expires_in_days=expires_in_days, app=app,
+                                      busy_reply=busy_reply)
         self._publish_keys()
         self._audit("user", "keys.create", f"keys/{rec['id']}", {"name": rec["name"], "aliases": rec["aliases"],
                                                                "app": rec["app"], "expires_at": rec["expires_at"]})
@@ -210,6 +236,7 @@ class Controller:
         self.store.save_profile(p)
         self._audit("user", "profile.create", f"profile/{p.name}",
                     {"source": draft.source.get("recipe")} if draft.source else {})
+        self.publish_known_aliases()
         return p
 
     def list_profiles(self) -> list[Profile]:
@@ -227,6 +254,7 @@ class Controller:
             raise BusyError("profile is being activated or prepared right now — wait for the job")
         ok = self.store.delete_profile(name)
         if ok:
+            self.publish_known_aliases()
             self._audit("user", "profile.delete", f"profile/{name}", {})
         return ok
 
@@ -269,12 +297,15 @@ class Controller:
             raise ValueError(f"unknown profile: {draft.name}")
         rev = p.add_revision(draft, self.resolve_identity(draft))
         self.store.save_profile(p)
+        self.publish_known_aliases()
         self._audit("user", "profile.revision", f"profile/{p.name}", {"revision": rev.label})
         return rev
 
     async def pin_profile(self, name: str, **kw) -> dict:
         from .pinning import pin_profile
-        return await pin_profile(self, name, **kw)
+        result = await pin_profile(self, name, **kw)
+        self.publish_known_aliases()
+        return result
 
     def compose_split(self, name: str, node_a: str, node_b: str,
                       alias_a: str, alias_b: str) -> Profile:
@@ -315,6 +346,7 @@ class Controller:
             r.pinned = r.revision_id == rev.revision_id
         p.pinned_revision = rev.revision_id
         self.store.save_profile(p)
+        self.publish_known_aliases()
         return rev
 
     def restore_last_known_good(self, name: str) -> Optional[ProfileRevision]:
@@ -409,6 +441,15 @@ class Controller:
         if nodes is None:
             t = s.topology.value
             nodes = ["A"] if t == "single-a" else ["B"] if t == "single-b" else ["A", "B"]
+        if d.media is not None:
+            # no KV cache, context or concurrency to plan: only what the start checks
+            total = self._mem_total(nodes) or NODE_MEM_TOTAL_GIB
+            share = self.planner.media_utilization(a.gpu_memory_utilization, spec.weight_bytes, total)
+            files = f"{(spec.weight_bytes or 0) / 1024 ** 3:.0f} GiB of model files; " if spec.weight_bytes else ""
+            out.update({"media": d.media, "expected_gib": round(share * total, 1),
+                        "note": f"{files}TwinSpark expects about {share * total:.0f} GiB in use per Spark (an "
+                                "estimate), and checks that this much is free before it starts"})
+            return out
         kv = {n: resolve_kv(self.measurements, d, identity, n) for n in nodes}
         cal = {n: self.measurements.startup(d, identity, n) for n in nodes}
         spec = replace(spec, kv_bytes_per_token=kv[nodes[0]][0])
@@ -486,12 +527,14 @@ class Controller:
 
     # ---- transparency ------------------------------------------------------------
     def launch_plan(self, rev: ProfileRevision) -> LaunchPlan:
-        util = rev.draft.advanced.gpu_memory_utilization or self.planner.gpu_memory_utilization(
-            self.planner.reserve_budget(mem_total_gib=self._mem_total(rev.parts()[0].required_nodes())))
-        node_utils = {n: part.draft.advanced.gpu_memory_utilization or
-                      self.planner.gpu_memory_utilization(self.planner.reserve_budget(
-                          mem_total_gib=self._mem_total(part.required_nodes())))
-                      for part in rev.parts() for n in part.required_nodes()}
+        def share(part: ProfileRevision) -> float:
+            total, explicit = self._mem_total(part.required_nodes()), part.draft.advanced.gpu_memory_utilization
+            if part.draft.media is not None:
+                spec = self.model_spec(part.identity.model_repo, part.identity.model_revision)
+                return self.planner.media_utilization(explicit, getattr(spec, "weight_bytes", None), total)
+            return explicit or self.planner.gpu_memory_utilization(self.planner.reserve_budget(mem_total_gib=total))
+        node_utils = {n: share(part) for part in rev.parts() for n in part.required_nodes()}
+        util = node_utils[rev.parts()[0].required_nodes()[0]]
         return LaunchPlanner(self.config).plan(rev, util, node_utilization=node_utils)
 
     def _mem_total(self, nodes=None) -> Optional[float]:
@@ -532,10 +575,13 @@ class Controller:
             detail = {"model": rev.identity.model_repo, "model_revision": rev.identity.model_revision,
                       "image": rev.identity.image_ref, "topology": rev.draft.simple.topology.value,
                       "context_length": rev.draft.simple.context_length,
+                      # what the deployment makes when it is a diffusion model alone (a split has it per model)
+                      "media": None if rev.draft.secondary else rev.draft.media,
                       "observed": self.store.kv_get(f"observed:{rev.revision_id}")}
             detail["models"] = [{"node": part.required_nodes(), "model": part.identity.model_repo,
                                  "model_revision": part.identity.model_revision,
-                                 "image": part.identity.image_ref, "aliases": part.draft.simple.aliases}
+                                 "image": part.identity.image_ref, "aliases": part.draft.simple.aliases,
+                                 "media": part.draft.media}
                                 for part in rev.parts()]
         from . import kits as kit_ctl
         return {
@@ -942,8 +988,15 @@ class Controller:
             aliases = [a for a, st in self.gateway.routes.items() if st.backends]
             for a in aliases:
                 self.gateway.begin_drain(a)
+            until = time.monotonic() + self.config.runtime.drain_timeout_s
             drained = await asyncio.gather(*(self.gateway.wait_idle(a, self.config.runtime.drain_timeout_s)
                                              for a in aliases))
+            while clips := await media.running_clips(self.gateway, aliases):
+                if time.monotonic() >= until:
+                    drained.append(False)
+                    break
+                step.message = f"waiting for {clips} clip(s) in the making"
+                await asyncio.sleep(1)
             if _maintenance and not all(drained):
                 for alias in aliases:
                     self.gateway.cancel_drain(alias)
@@ -1156,7 +1209,8 @@ class Controller:
             served_by = started.get(next((node_of[b] for b in backends if b in node_of), ""), rev.revision_id)
             self.gateway.set_route(alias, backends, model, served_by,
                                    max_model_len=(observed.get("models") or {}).get(model, {}).get(
-                                       "max_model_len", observed.get("max_model_len")), nodes=node_of)
+                                       "max_model_len", observed.get("max_model_len")), nodes=node_of,
+                                   media=plan.route_media.get(alias))
         self._audit("controller", "deployment.adopt", f"profile/{rev.profile_name}",
                     {"halves_missing": sorted(bad)} if bad else {})
         return True

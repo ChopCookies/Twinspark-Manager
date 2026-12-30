@@ -8,6 +8,7 @@ for your apps, with memory planning for unified memory, safe model switching and
 - **Pick a model:** the [Cookbook](cookbook.md) has recipes that worked on two Sparks, with modes and a
   catalog that brings new recipes without an update; the [performance lab](perf-lab.md) lists what they
   measured.
+- **Make pictures, video and speech:** [recipes](diffusion.md) for one Spark (experimental).
 - **Use it from your apps:** [Open WebUI, n8n, LiteLLM, Continue, Cherry Studio, Aider, OpenCode](integrations/README.md),
   one key per app ([gateway](gateway.md)).
 - **Measure:** [benchmarks](benchmarks.md) per revision, [validation records](validation.md),

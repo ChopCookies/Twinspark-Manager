@@ -185,6 +185,7 @@ def list_recipes() -> list[dict[str, Any]]:
             "description": draft.description,
             "model": draft.simple.model,
             "topology": draft.simple.topology.value,
+            "engine": draft.engine, "media": draft.media, "tags": list(draft.tags),
             "quantization": draft.simple.quantization.value,
             "verification": draft.verification.value,
             "format": "eugr" if path.suffix in (".yaml", ".yml") else "twinspark",

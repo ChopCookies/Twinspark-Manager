@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
+from ..schemas.profile import MAKES
 from . import kits as kit_ctl
 
 CLIENTS = [
@@ -86,7 +87,7 @@ def alias_rows(ctrl) -> list[dict]:
         return {"alias": alias, "profile": profile.name, "revision_id": revision_id,
                 "topology": (rev.draft if rev else profile.working_draft()).simple.topology.value,
                 "node": {"single-a": "A", "single-b": "B"}.get(part.simple.topology.value, "A+B"),
-                "configured_tools": part.simple.tool_calling,
+                "media": part.media, "configured_tools": part.simple.tool_calling,
                 "tool_parser": part.behaviour.tool_call_parser,
                 "context_length": context, "context_source": "observed" if route and
                 route.max_model_len is not None else "recipe",
@@ -117,7 +118,7 @@ def alias_rows(ctrl) -> list[dict]:
             rows[alias] = {
                 "alias": alias, "profile": external["kit"], "kit": external["kit"],
                 "revision_id": launch, "recipe_commit": external.get("revision"),
-                "topology": "tp2", "node": "A+B", "configured_tools": None, "tool_parser": None,
+                "topology": "tp2", "node": "A+B", "media": None, "configured_tools": None, "tool_parser": None,
                 "context_length": route.max_model_len, "context_source": "kit",
                 "status": route.status, "latest_check": check if check and check.get("revision_id") == launch else None,
             }
@@ -151,6 +152,9 @@ def select_alias(ctrl, alias: str) -> dict:
         raise ValueError("model alias not found — create or activate a recipe first")
     if item.get("ambiguous"):
         raise ValueError("multiple planned recipes use this alias — give them distinct aliases or activate one")
+    if item.get("media"):
+        raise ValueError(f"{alias!r} makes {MAKES[item['media']]}, not text: apps and "
+                         "agents need a language model's alias (docs/diffusion.md shows how to use this one)")
     return item
 
 
