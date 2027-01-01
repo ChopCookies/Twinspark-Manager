@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any, Iterator
 
 KIT = "mia-deepseek-v4.1-flash-1214"
-PIN = "67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7"
+PIN = "308cad0fea33d3fddb29c8f4a483b84fa8ae1882"
+# Keep existing managed installs visible before the first preparation on the new pin.
+_PREVIOUS_PIN = "67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7"
 MODEL = "DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw"
 BASE = Path("twinspark-kits/managed") / KIT
 WORKER = Path(".cache/dsv41-tensorfold")
@@ -126,7 +128,7 @@ def _managed(home: Path, node: str) -> bool:
         return False
     return (marker.stat().st_uid == home.stat().st_uid and marker.stat().st_nlink == 1
             and not base.stat().st_mode & 0o077
-            and (node == "B" or _exists(home, BASE / PIN / ".git")))
+            and (node == "B" or any(_exists(home, BASE / pin / ".git") for pin in (PIN, _PREVIOUS_PIN))))
 
 
 def _scan(home: Path, targets: dict[Path, str], *, worker: bool = False) -> dict:

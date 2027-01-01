@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### DeepSeek V4.1 Flash 1214
+
+- The [dual-Spark kit](docs/kits.md) now uses Mia v1.7.2 with interactive fast prefill and
+  native SSD session controls. RAM only remains the default. Prepare once after upgrading and
+  check your stream count and shared pool. Existing stock weights and packed tables are reusable.
+
 ### TensorFold storage and restart
 
 - **Model files** and `tsm models ls` show Mia's AI Lab data outside the Hub by Spark and folder.

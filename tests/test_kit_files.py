@@ -54,6 +54,14 @@ def pair(tmp_path, monkeypatch):
     return {n: _home(tmp_path, n) for n in "AB"}
 
 
+def test_previous_checkout_stays_visible_during_recipe_upgrade(pair):
+    home = pair["A"]
+    (home / kf.BASE / kf.PIN).rename(home / kf.BASE / kf._PREVIOUS_PIN)
+    assert kf.inventory(home, "A")[kf.KIT]["managed"]
+    (home / kf.BASE / kf._PREVIOUS_PIN).rename(home / kf.BASE / ("f" * 40))
+    assert not kf._managed(home, "A")
+
+
 def test_pinned_paths_and_private_cache_are_distinct_from_hub(pair):
     kit = kits.get(DEEPSEEK)
     assert (kf.KIT, kf.PIN, kf.MODEL) == (DEEPSEEK, kit.revision, kit.model.split("/")[1])

@@ -28,7 +28,7 @@ from twinspark.schemas.enums import Topology
 from .conftest import draft
 
 KIT = kits.get(DEEPSEEK)
-PIN = "67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7"
+PIN = "308cad0fea33d3fddb29c8f4a483b84fa8ae1882"
 OPTIONS = Settings(worker="spark@10.0.0.2", fabric_peer="10.0.0.2", context=1048576)
 
 
@@ -59,43 +59,21 @@ def test_no_freeform_commands_or_invalid_geometry(bad):
         Settings.model_validate({**OPTIONS.model_dump(), **bad}).check(KIT)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="node A runs Bash")
-def test_1214_both_ranks_keep_ram_and_only_mount_ssd_on_request(monkeypatch, tmp_path):
+def test_1214_native_disk_toggle_and_fast_prefill_are_scoped_to_the_pinned_kit(monkeypatch, tmp_path):
     start = tmp_path / KIT.start
-    script = """#!/bin/bash
-set -eu
-dsv41_engine_env() {
-  ENGINE_ENV=(TF_DSV41_SESSIONS=1 TF_DSV41_SESSION_SLOTS=1 TF_DSV41_SESSION_RAM_MIB=256
-              TF_DSV41_SESSION_DISK=/sessions TF_DSV41_SESSION_DISK_GIB=64 TF_DSV41_SESSION_DISK_MIN=1024
-              TF_DSV41_SLOTS=2)
-}
-dsv41_engine_env ENGINE_ENV
-remote=(worker
-    -v /cache-b:/sessions
-    "${ENGINE_ENV[@]}")
-here=(head
-    -v "/cache-a:/sessions"
-    "${ENGINE_ENV[@]}")
-echo "$0"
-echo "${remote[@]}"
-echo "${here[@]}"
-"""
-    start.write_text(script)
-    start.chmod(0o700)
+    start.write_text("#!/bin/bash\n")
     monkeypatch.setattr(managed_kits, "_DEEPSEEK_START_SHA256", hashlib.sha256(start.read_bytes()).hexdigest())
     assert OPTIONS.ssd_session_cache is False
+    assert KIT.launch_env()["SESSION_DISK"] == "0"
     for enabled in (False, True):
         opts = OPTIONS.model_copy(update={"ssd_session_cache": enabled})
-        command = managed_kits._launch_command(KIT, tmp_path, opts)
-        name, worker, head = subprocess.check_output(command, text=True).splitlines()
-        assert name == str(start) and start.read_text() == script
-        for line in (worker, head):
-            assert "TF_DSV41_SESSIONS=1" in line and "TF_DSV41_SESSION_SLOTS=1" in line
-            assert "TF_DSV41_SESSION_RAM_MIB=256" in line and "TF_DSV41_SLOTS=2" in line
-            assert (":/sessions" in line) == enabled
-            assert line.count("TF_DSV41_SESSION_DISK") == (3 if enabled else 0)
+        env = opts.environment(KIT)
+        assert env["SESSION_DISK"] == str(int(enabled))
+        assert env["PREFILL_FAST"] == env["PREFILL_PIECES"] == "1"
+        assert managed_kits._launch_command(KIT, tmp_path) == [str(start)]
     other = kits.get("mia-deepseek-v4.1-flash-1017")
-    assert managed_kits._launch_command(other, tmp_path, OPTIONS) == [str(tmp_path / other.start)]
+    assert {"SESSION_DISK", "PREFILL_FAST", "PREFILL_PIECES"}.isdisjoint(OPTIONS.environment(other))
+    assert managed_kits._launch_command(other, tmp_path) == [str(tmp_path / other.start)]
     with pytest.raises(ValueError, match="only configurable"):
         OPTIONS.model_copy(update={"ssd_session_cache": True}).check(other)
 
@@ -167,10 +145,13 @@ def test_prepare_downloads_before_sync_and_launch_checks_the_pin_and_settings(tm
         run("launch", Settings(worker="other"))
     run("check")
     run("launch")
-    assert calls[-1][0][:2] == ["/bin/bash", "-c"] and calls[-1][1]["PREPARE"] == "0"
+    assert calls[-1][0] == [str(path / KIT.start)] and calls[-1][1]["PREPARE"] == "0"
+    assert calls[-1][1]["SESSION_DISK"] == "0"
+    assert calls[-1][1]["PREFILL_FAST"] == "1"
     opt_in = settings_for_test.model_copy(update={"ssd_session_cache": True})
     run("check", opt_in)
     run("launch", opt_in)
+    assert calls[-1][1]["SESSION_DISK"] == "1"
     assert calls[-1][0] == [str(path / KIT.start)] and calls[-1][1]["PREPARE"] == "0"
     assert len([c for c in calls if c[0][0] == "hf"]) == 1
     managed_kits.execute(KIT, Step(action="launch", settings=settings_for_test, revision=PIN, since=123.0),
