@@ -17,7 +17,7 @@ Your apps keep TwinSpark's address, keys and model names. A switch to a TwinSpar
 
 | Kit | Model and engine | One request (source) | Free memory at start | Disk |
 |---|---|---|---|---|
-| `mia-deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214, EXL3 mul1, TP2 | 64.5 tok/s (prose) | 110 GiB per Spark | ~600 GiB on A, ~300 GiB on B plus images |
+| `mia-deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214, EXL3 mul1, TP2 | 65.7 tok/s (prose, DERISKED v1.7.0) | 110 GiB per Spark | ~600 GiB on A, ~300 GiB on B plus images |
 | `mia-deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash 1017, EXL3 2.9 bpw on TensorFold | 80.7 tok/s (code 118) | 112 GiB per Spark | ~530 GB on A, ~310 GB on B |
 | `mia-qwen3.8-flash-next-tensorfold` | Qwen3.8 Flash Next NVFP4 on TensorFold, MTP drafts | 67.4 tok/s (390 at 16 requests) | ~102 GiB per Spark (1M window) | ~150 GB each |
 | `mia-glm-5.3-flash-tensorfold-1104` (experimental) | GLM 5.3 Flash EXL3 4 bpw, TP2 + MTP | 37.47 tok/s (Nov 3 MTP probe) | 100 GiB per Spark, including parked pages | ~220 GiB each |
@@ -79,13 +79,23 @@ tracked; fix connectivity and retry Stop.
 
 ### What changed for 1214
 
-The [pinned recipe](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7)
-builds patched TensorFold, not a vLLM image. Its defaults are 1,048,576 tokens per stream, four streams
+The [Mia v1.7.2](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/308cad0fea33d3fddb29c8f4a483b84fa8ae1882)
+builds patched TensorFold. Its defaults are 1,048,576 tokens per stream, four streams
 and 1,572,864 tokens **shared**. It needs dual-rail ConnectX-7 RoCEv2, matched GPU clocks, local NVMe,
 NVIDIA Docker and rsync on both nodes, and Git and `hf` on A (the client checks TwinSpark's virtualenv
 for `hf`). The managed first download checks for 600 GiB free on A and 300 GiB on B; also check
 Docker image and HF cache space if they use separate disks. No NFS is required. The source pin
 is a Git commit, not a guarantee of immutable weights or base images.
+
+**Coming from an earlier pin?** Update the workstation client and both nodes together. Run
+**Prepare** once for v1.7.2. Check the stream count and shared pool before submitting. If you used
+two streams with a 1,048,576-token shared pool, reselect those values. Matching stock weights and
+packed Engram tables can be reused. The image and generated assets may change.
+
+TwinSpark enables [Mia's faster prefill](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/blob/v1.7.2/CHANGELOG.md)
+with `PREFILL_FAST=1` and `PREFILL_PIECES=1`. This keeps the bit-exact path and allows active
+streams to keep generating while a long prompt is processed. The table quotes Mia's separate
+DERISKED benchmark. TwinSpark continues to use the stock checkpoint.
 
 Prepare first fetches the [stock EXL3 weights](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw)
 (~198 GiB) with `hf download`; upstream preparation only **syncs** them. It also downloads ~189 GiB of
@@ -142,8 +152,9 @@ Existing preparations work with either choice. The active kit card shows the sel
 
 This setting only controls TensorFold session snapshots. Model weights, prepared caches and Hermes
 history are independent. Update the workstation client and node A together. TwinSpark checks the
-pinned launch script before switching and applies RAM-only mode in memory so the checkout stays
-clean. Manual CLI checkouts and other kits retain their own settings.
+pinned launch script before switching. Managed starts pass Mia's native `SESSION_DISK=0` for RAM
+only or `SESSION_DISK=1` for RAM and SSD. The TwinSpark CLI also supplies `SESSION_DISK=0` for
+1214. Running Mia's script directly uses its own defaults, which enable SSD sessions.
 
 ### CLI: manual checkout on A
 

@@ -1,8 +1,8 @@
 {
   "name": "mia-deepseek-v4.1-flash-1214",
-  "title": "DeepSeek V4.1 Flash 1214 — EXL3 mul1 on TensorFold (Mia's AI Lab)",
+  "title": "DeepSeek V4.1 Flash 1214 — EXL3 mul1 on TensorFold (Mia's AI Lab v1.7.2)",
   "repo": "https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks",
-  "revision": "67f7fe4b014efc6c3b8cde50aacdd0ced9df83c7",
+  "revision": "308cad0fea33d3fddb29c8f4a483b84fa8ae1882",
   "author": "Mia's AI Lab, on ashhart/TensorFold",
   "license": "Apache-2.0",
   "engine": "TensorFold dsv41-serve · Zig · GB10 TP2",
@@ -11,12 +11,13 @@
   "container": "dsv41-1214-exl3-tf",
   "vision_container": "dsv41-1214-vision",
   "aliases": ["default", "deepseek"],
+  "script_settings": {"PREFILL_FAST": "1", "PREFILL_PIECES": "1", "SESSION_DISK": "0"},
   "min_available_gib": 110,
   "prepare_needs_idle": true,
   "measured": {
-    "single_stream_tok_s": 64.5,
-    "aggregate_c4_tok_s": 117.9,
-    "note": "Upstream SparkDash prose, thinking on, temperature 0.7, top_k 20, DSpark on. Not a TwinSpark measurement."
+    "single_stream_tok_s": 65.7,
+    "aggregate_c4_tok_s": 142.8,
+    "note": "Mia v1.7.0 SparkDash prose on DERISKED with dual rails, thinking and DSpark on, temperature 1.0, top_k 20. The TwinSpark kit uses stock weights. Local results may differ."
   },
   "requirements": [
     "Two GB10 Sparks with a dual-rail ConnectX-7 RoCEv2 link, IPv4 on both rails and matched GPU clocks.",
@@ -25,6 +26,7 @@
     "Keep both Sparks idle during preparation. Allow at least 110 GiB available per Spark for launch."
   ],
   "notes": [
+    "Mia v1.7.2 with interactive fast prefill (PREFILL_FAST=1, PREFILL_PIECES=1). Prepare once after upgrading. Matching stock weights and packed Engram files are reused.",
     "The workstation Prepare action downloads the stock 198 GiB EXL3 checkpoint before Mia's script syncs it, packs Engram shards 47 and 48 and builds the image and AOT assets.",
     "CLI only: set WORKER and FABRIC_PEER in scripts/local.sh and download the checkpoint into MODEL_DIR before tsm kit prepare.",
     "Native 1,048,576 tokens per stream. This revision defaults to a shared 1,572,864-token pool across four streams. Vision runs on node A."
